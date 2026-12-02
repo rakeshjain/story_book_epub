@@ -1,0 +1,765 @@
+"""
+Web scraping and HTML sanitization helpers for eBanglaLibrary -> EPUB.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import time
+from collections import deque
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Deque, List, Optional, Set, Tuple
+from urllib.parse import unquote, urldefrag, urljoin, urlparse
+
+import requests
+from bs4 import BeautifulSoup, Comment, Declaration, ProcessingInstruction
+
+try:
+    from readability import Document  # optional
+
+    _READABILITY_OK = True
+except Exception:  # ImportError or others
+    Document = None  # type: ignore
+    _READABILITY_OK = False
+
+try:
+    from PIL import Image  # optional, used to validate/convert WebP covers
+
+    _PIL_OK = True
+except Exception:
+    Image = None  # type: ignore
+    _PIL_OK = False
+
+SESSION_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124 Safari/537.36"
+    )
+}
+
+_HTTP_SESSION: Optional[requests.Session] = None
+
+_SKIP_IMAGE_PATH_RE = re.compile(
+    r"(?:^|[/_.-])("
+    r"logo|favicon|sprite|ads?|advert|banner|placeholder|"
+    r"comment|emoji|gravatar|profile|avatar|share|social|button|icon"
+    r")(?:[/_.-]|$)",
+    re.I,
+)
+_SKIP_IMAGE_DIRS = ("/wp-includes/", "/themes/")
+
+_IMAGE_MAGIC_PREFIXES = (
+    b"\xff\xd8\xff",  # JPEG
+    b"\x89PNG\r\n\x1a\n",  # PNG
+    b"GIF87a",
+    b"GIF89a",
+)
+
+
+def get_http_session() -> requests.Session:
+    """Return a shared requests.Session configured with browser headers."""
+    global _HTTP_SESSION
+    if _HTTP_SESSION is None:
+        session = requests.Session()
+        session.headers.update(SESSION_HEADERS)
+        _HTTP_SESSION = session
+    return _HTTP_SESSION
+
+
+def _parse_retry_after(val: Optional[str]) -> float:
+    if not val:
+        return 0.0
+    try:
+        return max(0.0, float(val.strip()))
+    except Exception:
+        pass
+    try:
+        dt = parsedate_to_datetime(val)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        return max(0.0, (dt - now).total_seconds())
+    except Exception:
+        return 0.0
+
+
+def _http_get_with_retry(
+    url: str,
+    timeout: int = 30,
+    max_retries: int = 3,
+    session: Optional[requests.Session] = None,
+) -> requests.Response:
+    """Perform GET with retry/exponential backoff on 429, 5xx, and RequestException."""
+    sess = session or get_http_session()
+    attempt = 0
+    backoff = 1.0
+    last_exc: Optional[Exception] = None
+
+    while attempt <= max_retries:
+        try:
+            resp = sess.get(url, timeout=timeout)
+            if resp.status_code == 429:
+                retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
+                wait_s = retry_after if retry_after > 0 else min(60.0, backoff)
+                time.sleep(wait_s)
+                attempt += 1
+                backoff *= 2
+                continue
+            if 500 <= resp.status_code < 600:
+                time.sleep(min(30.0, backoff))
+                attempt += 1
+                backoff *= 2
+                continue
+            resp.raise_for_status()
+            return resp
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt >= max_retries:
+                break
+            time.sleep(min(30.0, backoff))
+            attempt += 1
+            backoff *= 2
+
+    if last_exc:
+        raise last_exc
+    raise RuntimeError(f"HTTP request failed after retries: {url}")
+
+
+def fetch_html(url: str, session: Optional[requests.Session] = None) -> str:
+    """Download a URL and return decoded HTML text preserving Bengali characters."""
+    resp = _http_get_with_retry(url, timeout=30, session=session)
+    resp.encoding = resp.apparent_encoding or resp.encoding or "utf-8"
+    return resp.text
+
+
+def fetch_binary(url: str, session: Optional[requests.Session] = None) -> Tuple[bytes, str]:
+    """Download a binary asset and return (bytes, content_type)."""
+    resp = _http_get_with_retry(url, timeout=30, session=session)
+    content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+    return resp.content, content_type
+
+
+def is_valid_image_bytes(data: bytes, content_type: str = "") -> bool:
+    """Validate basic image headers (or Pillow decoding when available)."""
+    if not data:
+        return False
+    if data.startswith(_IMAGE_MAGIC_PREFIXES):
+        return True
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return True
+    if _PIL_OK and Image is not None:
+        try:
+            with Image.open(io.BytesIO(data)) as im:
+                im.verify()
+            return True
+        except Exception:
+            return False
+    return content_type.startswith("image/")
+
+
+def _normalize_cover_bytes(img_url: str, img_data: bytes) -> Tuple[str, bytes]:
+    """Convert WebP cover images to JPEG when Pillow is installed for wide reader support."""
+    is_webp = (
+        len(img_data) >= 12 and img_data[:4] == b"RIFF" and img_data[8:12] == b"WEBP"
+    )
+    if is_webp and _PIL_OK and Image is not None:
+        try:
+            with Image.open(io.BytesIO(img_data)) as im:
+                rgb = im.convert("RGB")
+                out = io.BytesIO()
+                rgb.save(out, format="JPEG", quality=90)
+                base_url = img_url.split("?", 1)[0]
+                if base_url.lower().endswith(".webp"):
+                    new_url = base_url[:-5] + ".jpg"
+                else:
+                    new_url = "cover.jpg"
+                return new_url, out.getvalue()
+        except Exception:
+            pass
+    return img_url, img_data
+
+
+def _should_skip_image_url(u: str) -> bool:
+    low = (u or "").strip().lower()
+    if not low or low.startswith("data:"):
+        return True
+    path_only = urlparse(low).path
+    if any(d in path_only for d in _SKIP_IMAGE_DIRS):
+        return True
+    if _SKIP_IMAGE_PATH_RE.search(path_only):
+        return True
+    if path_only.endswith((".svg", ".gif", ".ico")):
+        return True
+    return False
+
+
+def extract_cover_image(
+    html: str,
+    base_url: str,
+    session: Optional[requests.Session] = None,
+) -> Optional[Tuple[str, bytes]]:
+    """Heuristically find and download a valid cover image from a page."""
+    try:
+        soup = BeautifulSoup(html, "lxml")
+    except Exception:
+        return None
+
+    candidates: List[Tuple[str, int, str]] = []
+
+    # 1) Preload image links (href or imagesrcset)
+    for link in soup.find_all("link", rel=lambda v: v and "preload" in v):
+        if link.get("as") != "image":
+            continue
+        href = link.get("href")
+        if href:
+            candidates.append((href, 10, "preload href"))
+        srcset = (link.get("imagesrcset") or "").strip()
+        if srcset:
+            parts = [part.strip() for part in srcset.split(",") if part.strip()]
+            if parts:
+                candidates.append((parts[0].split()[0], 9, "preload imagesrcset"))
+
+    # 2) OpenGraph / Twitter meta images
+    for attr_name, attr_val in (("property", "og:image"), ("name", "twitter:image")):
+        meta = soup.find("meta", attrs={attr_name: attr_val})
+        if meta and meta.get("content"):
+            candidates.append((meta["content"].strip(), 8, attr_val))
+
+    # 3) WordPress featured / post thumbnail / entry images
+    for img in soup.select(
+        "img.wp-post-image, img.entry-image, .featured-image img, .post-thumbnail img"
+    ):
+        src = img.get("data-src") or img.get("src")
+        if src:
+            candidates.append((src, 7, "featured image"))
+
+    # 4) Fallback: images in the first 3 paragraphs
+    for p in soup.find_all("p")[:3]:
+        for img in p.find_all("img"):
+            src = img.get("data-src") or img.get("src")
+            if src:
+                candidates.append((src, 3, "first paragraphs"))
+
+    filtered: List[Tuple[str, int, str]] = []
+    seen_keys: Set[str] = set()
+    for raw_url, prio, reason in candidates:
+        if _should_skip_image_url(raw_url):
+            continue
+        abs_url = urljoin(base_url, raw_url.strip())
+        key = abs_url.split("?", 1)[0]
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        if "cdn.ebanglalibrary.com" in abs_url:
+            prio += 2
+        filtered.append((abs_url, prio, reason))
+
+    filtered.sort(key=lambda x: x[1], reverse=True)
+
+    for img_url, _, _ in filtered:
+        try:
+            img_data, content_type = fetch_binary(img_url, session=session)
+            if not content_type.startswith("image/"):
+                continue
+            if not is_valid_image_bytes(img_data, content_type):
+                continue
+            return _normalize_cover_bytes(img_url, img_data)
+        except Exception:
+            continue
+
+    return None
+
+
+def _norm_text(s: str) -> str:
+    """Normalize whitespace and case for heading matching."""
+    return re.sub(r"\s+", " ", (s or "").strip().lower())
+
+
+def sanitize_article_html(html_fragment: str) -> str:
+    """Remove boilerplate, HTML comments, LearnDash UI widgets, and broken images."""
+    soup = BeautifulSoup(html_fragment or "", "lxml")
+
+    # 0) Strip HTML comments / processing instructions (prevents lxml HtmlComment NoneType bugs in EbookLib)
+    for node in list(
+        soup.find_all(
+            string=lambda text: isinstance(
+                text, (Comment, ProcessingInstruction, Declaration)
+            )
+        )
+    ):
+        node.extract()
+
+    # 1) Remove obvious non-content tags
+    for tag in soup.find_all(
+        ["script", "style", "noscript", "form", "iframe", "header", "footer", "nav", "aside"]
+    ):
+        tag.decompose()
+
+    # 2) Remove LearnDash course navigation / status widgets and common boilerplate classes
+    boilerplate_re = re.compile(
+        r"(^|\s)(comments?|respond|reply|share|social|breadcrumb|breadcrumbs|sidebar|widget|"
+        r"advert|ad-|ld-lesson-status|ld-lesson-topic-list|ld-table-list|"
+        r"ld-content-actions|ld-tabs|ld-breadcrumbs|ld-course-status|learndash-wrapper)(\s|$)",
+        re.I,
+    )
+    meta_exact_re = re.compile(r"(entry-meta|post-meta|postmetadata|meta-info)", re.I)
+
+    to_remove = []
+    for el in soup.find_all(True):
+        el_id = el.get("id") or ""
+        el_classes_raw = el.get("class")
+        el_classes = " ".join(el_classes_raw) if isinstance(el_classes_raw, list) else str(el_classes_raw or "")
+        el_role = el.get("role") or ""
+        combined = f"{el_id} {el_classes} {el_role}"
+        if boilerplate_re.search(combined) or meta_exact_re.search(combined):
+            to_remove.append(el)
+    for el in to_remove:
+        if getattr(el, "parent", None) is not None:
+            el.decompose()
+
+    # 3) Remove explicit comment-prompt blocks without harming Bengali story prose
+    comment_prompt_re = re.compile(
+        r"^(leave a comment|leave a reply|মন্তব্য\s*(করুন|লিখুন)|প্রতিক্রিয়া\s*(জানান|দিন))\b",
+        re.I,
+    )
+    for tag_name in ("p", "div", "h2", "h3", "h4", "span"):
+        for el in list(soup.find_all(tag_name)):
+            txt = el.get_text(" ", strip=True)
+            if txt and len(txt) <= 80 and comment_prompt_re.search(txt):
+                el.decompose()
+
+    # 4) Remove anchors to comment sections
+    for a in list(soup.find_all("a", href=True)):
+        href = a["href"]
+        if any(x in href for x in ("#respond", "#comments", "?replytocom=")):
+            a.decompose()
+
+    # 5) Remove navigation-only buttons/links (Bookmark, Next Lesson, Previous Lesson, etc.)
+    nav_link_re = re.compile(
+        r"^(?:back to book|next lesson|previous lesson|prev lesson|"
+        r"bookmark(?:\s*[☆★])?|বুকমার্ক(?:\s*[☆★])?|"
+        r"পূর্ববর্তী(?:\s*অধ্যায়)?|পরবর্তী(?:\s*অধ্যায়)?)$",
+        re.I,
+    )
+    for el in list(soup.find_all(["a", "button"])):
+        txt = el.get_text(" ", strip=True)
+        id_cls = " ".join([el.get("id") or "", " ".join(el.get("class") or [])])
+        if (txt and nav_link_re.match(txt)) or re.search(r"\bbookmark\b", id_cls, re.I):
+            parent = el.parent
+            if parent and parent.name in ("p", "div", "li", "span"):
+                remaining = parent.get_text(" ", strip=True).replace(txt, "").strip()
+                if not remaining:
+                    parent.decompose()
+                    continue
+            el.decompose()
+
+    # 6) Promote lazy-loaded images to `src`, or drop unusable empty <img> tags
+    for img in list(soup.find_all("img")):
+        src = (img.get("src") or "").strip()
+        lazy_src = (
+            img.get("data-src")
+            or img.get("data-lazy-src")
+            or img.get("data-original")
+            or ""
+        ).strip()
+        if (not src or src.startswith("data:image/")) and lazy_src:
+            img["src"] = lazy_src
+            src = lazy_src
+        if not src:
+            img.decompose()
+
+    body = soup.body
+    if body:
+        return "".join(str(c) for c in body.contents)
+    return str(soup)
+
+
+def strip_redundant_headings(title: str, html_fragment: str) -> str:
+    """Remove headings duplicating the chapter title (since make_epub prepends <h1>{title}</h1>)."""
+    try:
+        soup = BeautifulSoup(html_fragment, "lxml")
+        want = _norm_text(title)
+        for tag_name in ("h1", "h2", "h3"):
+            for h in list(soup.find_all(tag_name)):
+                txt = _norm_text(h.get_text(" ", strip=True))
+                if not txt or not want:
+                    continue
+                if txt == want or txt in want or want in txt:
+                    h.decompose()
+
+        seen_texts: Set[str] = set()
+        for tag_name in ("h1", "h2", "h3"):
+            for h in list(soup.find_all(tag_name)):
+                txt = _norm_text(h.get_text(" ", strip=True))
+                key = f"{tag_name}:{txt}"
+                if txt and key in seen_texts:
+                    h.decompose()
+                else:
+                    seen_texts.add(key)
+
+        body = soup.body
+        return "".join(str(c) for c in body.contents) if body else str(soup)
+    except Exception:
+        return html_fragment
+
+
+def html_has_meaningful_content(html_fragment: str) -> bool:
+    """Return True if an HTML fragment contains visible text or embedded images."""
+    soup = BeautifulSoup(html_fragment or "", "lxml")
+    if soup.get_text(strip=True):
+        return True
+    if soup.find("img", src=True):
+        return True
+    return False
+
+
+def extract_content(url: str, html: str) -> Tuple[str, str]:
+    """Return (title, clean_html) using readability (if available), then fallback selectors."""
+    if _READABILITY_OK and Document is not None:
+        try:
+            doc = Document(html)
+            title = doc.short_title() or "Untitled"
+            content_html = doc.summary(html_partial=True)
+            if content_html:
+                cleaned = sanitize_article_html(content_html)
+                cleaned = strip_redundant_headings(title, cleaned)
+                if len(BeautifulSoup(cleaned, "lxml").get_text(strip=True)) > 150:
+                    return title, cleaned
+        except Exception:
+            pass
+
+    soup = BeautifulSoup(html, "lxml")
+    title_tag = soup.find(["h1", "h2", "title"]) or soup.title
+    title = title_tag.get_text(strip=True) if title_tag else "Untitled"
+
+    candidates = [
+        {"name": "article"},
+        {"name": "main"},
+        {
+            "name": "div",
+            "attrs": {"class": re.compile(r"(post|entry|content|article|chapter|chap)", re.I)},
+        },
+        {
+            "name": "section",
+            "attrs": {"class": re.compile(r"content|chapter|chap", re.I)},
+        },
+    ]
+    best = None
+    for cand in candidates:
+        nodes = soup.find_all(cand.get("name"), cand.get("attrs", {}))
+        for n in nodes:
+            text_len = len(n.get_text(strip=True))
+            if text_len > 300 and (best is None or text_len > best[0]):
+                best = (text_len, n)
+    if best is not None:
+        cleaned = sanitize_article_html(str(best[1]))
+        cleaned = strip_redundant_headings(title, cleaned)
+        return title, cleaned
+
+    body = soup.body or soup
+    cleaned = sanitize_article_html(str(body))
+    cleaned = strip_redundant_headings(title, cleaned)
+    return title, cleaned
+
+
+def _clean_link(base_url: str, href: str) -> Optional[str]:
+    """Resolve href to an absolute HTTP(S) URL and filter out non-HTML assets."""
+    if not href:
+        return None
+    stripped = href.strip()
+    if stripped.startswith(("mailto:", "tel:", "javascript:", "#")):
+        return None
+    abs_url = urljoin(base_url, stripped)
+    abs_url, _frag = urldefrag(abs_url)
+    parsed = urlparse(abs_url)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if re.search(
+        r"\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|rar|7z|mp3|mp4|avi|webm)(?:\?|$)",
+        abs_url,
+        re.I,
+    ):
+        return None
+    return abs_url
+
+
+def _normalized_host(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    if host.startswith("www."):
+        return host[4:]
+    return host
+
+
+def _same_domain(u1: str, u2: str) -> bool:
+    """Check if two URLs share the same site host (ignoring leading www.)."""
+    h1 = _normalized_host(u1)
+    h2 = _normalized_host(u2)
+    return bool(h1 and h1 == h2)
+
+
+def is_allowed_url(
+    url: str,
+    allowed_domain: str = "ebanglalibrary.com",
+    allow_outside: bool = False,
+) -> bool:
+    """Validate URL scheme and check host against allowed_domain."""
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    if allow_outside:
+        return True
+    host = parsed.hostname.lower()
+    dom = allowed_domain.lower().lstrip(".")
+    return host == dom or host.endswith("." + dom)
+
+
+def pretty_display_name_from_url(u: str) -> str:
+    try:
+        p = urlparse(u)
+        path = (p.path or "/").rstrip("/")
+        seg = path.split("/")[-1]
+        seg = unquote(seg).replace("-", " ").replace("_", " ").strip()
+        return seg or u
+    except Exception:
+        return u
+
+
+def extract_lesson_pairs_from_book_page(start_url: str, html: str) -> List[Tuple[str, str]]:
+    """Extract ordered, deduplicated (display_name, absolute_url) pairs for chapters."""
+    soup = BeautifulSoup(html, "lxml")
+    pairs: List[Tuple[str, str]] = []
+    seen: Set[str] = set()
+    for a in soup.find_all("a", href=True):
+        href = a.get("href")
+        if not href or ("/lessons/" not in href and "/topics/" not in href):
+            continue
+        abs_link = _clean_link(start_url, href)
+        if not abs_link or not _same_domain(start_url, abs_link) or abs_link in seen:
+            continue
+        seen.add(abs_link)
+        txt = (a.get_text(" ", strip=True) or "").strip()
+        if not txt:
+            txt = os.path.basename(abs_link.split("?", 1)[0]) or abs_link
+        pairs.append((txt, abs_link))
+    return pairs
+
+
+def extract_lessons_from_book_page(start_url: str, html: str) -> List[str]:
+    """Extract ordered, deduplicated chapter URLs from a book page."""
+    return [url for _, url in extract_lesson_pairs_from_book_page(start_url, html)]
+
+
+def parse_title_author_from_html(
+    html: str,
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Parse page title into (raw_full_title, title_only, author) using '-' or '–' separator."""
+    soup = BeautifulSoup(html, "lxml")
+    raw = None
+    if soup.title and soup.title.string:
+        raw = soup.title.string.strip()
+    else:
+        h1 = soup.find("h1")
+        if h1:
+            raw = h1.get_text(strip=True)
+    if not raw:
+        return None, None, None
+    parts = re.split(r"\s[-–]\s", raw, maxsplit=1)
+    if len(parts) == 2:
+        title = parts[0].strip() or None
+        author = parts[1].strip() or None
+        return raw, title, author
+    return raw, raw, None
+
+
+def derive_author_full(html: str, author_token: Optional[str]) -> Optional[str]:
+    if not html or not author_token:
+        return author_token
+    try:
+        soup = BeautifulSoup(html, "lxml")
+        corpus = soup.get_text(" ", strip=True)
+        if not corpus:
+            return author_token
+        pat = re.compile(
+            rf"([\u0980-\u09FF\s]{{0,20}}{re.escape(author_token)}[\u0980-\u09FF\s]{{0,20}})"
+        )
+        matches = pat.findall(corpus)
+        if not matches:
+            return author_token
+        cand = re.sub(r"\s+", " ", max(matches, key=len)).strip()
+        words = cand.split()
+        if len(words) > 4:
+            cand = " ".join(words[:4])
+        return cand or author_token
+    except Exception:
+        return author_token
+
+
+def page_indicates_edited(html: str) -> bool:
+    if not html:
+        return False
+    text = BeautifulSoup(html, "lxml").get_text(" ", strip=True)
+    return any(tok in text for tok in ("সম্পাদিত", "সম্পাদক", "সম্পাদনা"))
+
+
+def _compile_optional_regex(pattern: str, label: str) -> Optional[re.Pattern]:
+    if not pattern:
+        return None
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"Invalid {label} regex '{pattern}': {exc}") from exc
+
+
+def discover_links(
+    start_url: str,
+    max_depth: int = 1,
+    allow_outside: bool = False,
+    include_pattern: str = "",
+    exclude_pattern: str = "",
+    max_pages: int = 100,
+) -> List[str]:
+    """Discover chapter/article links from a TOC/start page."""
+    include_re = _compile_optional_regex(include_pattern, "include")
+    exclude_re = _compile_optional_regex(exclude_pattern, "exclude")
+
+    try:
+        start_html = fetch_html(start_url)
+        lessons = extract_lessons_from_book_page(start_url, start_html)
+        if lessons:
+            if include_re:
+                lessons = [u for u in lessons if include_re.search(u)]
+            if exclude_re:
+                lessons = [u for u in lessons if not exclude_re.search(u)]
+            if not allow_outside:
+                lessons = [u for u in lessons if _same_domain(start_url, u)]
+            return lessons[:max_pages]
+    except Exception:
+        pass
+
+    queue: Deque[Tuple[str, int]] = deque([(start_url, 0)])
+    visited_pages: Set[str] = set()
+    found: List[str] = []
+
+    while queue and len(visited_pages) < max_pages:
+        url, depth = queue.popleft()
+        if url in visited_pages:
+            continue
+        visited_pages.add(url)
+        try:
+            html = fetch_html(url)
+        except Exception:
+            continue
+        soup = BeautifulSoup(html, "lxml")
+
+        for a in soup.find_all("a", href=True):
+            link = _clean_link(url, a.get("href"))
+            if not link:
+                continue
+            if not allow_outside and not _same_domain(start_url, link):
+                continue
+            if include_re and not include_re.search(link):
+                continue
+            if exclude_re and exclude_re.search(link):
+                continue
+            if link not in found:
+                found.append(link)
+
+        if depth < max_depth:
+            neighbors_added = 0
+            for a in soup.find_all("a", href=True):
+                link = _clean_link(url, a.get("href"))
+                if not link or link in visited_pages:
+                    continue
+                if not allow_outside and not _same_domain(start_url, link):
+                    continue
+                if include_re and not include_re.search(link):
+                    continue
+                if exclude_re and exclude_re.search(link):
+                    continue
+                queue.append((link, depth + 1))
+                neighbors_added += 1
+                if neighbors_added >= 50:
+                    break
+
+    found = [u for u in found if u != start_url]
+    found.sort(key=lambda u: (len(urlparse(u).path), u))
+    return found[:max_pages]
+
+
+def discover_books_from_index(
+    index_url: str,
+    max_books: int = 500,
+    max_index_pages: int = 20,
+) -> List[str]:
+    """Discover individual book pages from Books, Authors, or single Author index pages."""
+
+    def _is_books_index_path(path_dec: str) -> bool:
+        return re.match(r"^/books/(?:page/\d+/?)?$", path_dec) is not None
+
+    def _is_authors_index_path(path_dec: str) -> bool:
+        return re.match(r"^/authors/(?:page/\d+/?)?$", path_dec) is not None
+
+    def _is_index_path(path_dec: str) -> bool:
+        return _is_books_index_path(path_dec) or _is_authors_index_path(path_dec)
+
+    def _author_slug_from_path(path_dec: str) -> Optional[str]:
+        m = re.match(r"^/authors/([^/]+)/(?:page/\d+/?)?$", path_dec)
+        return m.group(1) if m else None
+
+    def _looks_like_book_page_path(path_dec: str) -> bool:
+        return bool(re.search(r"/books?/", path_dec))
+
+    start_path_dec = unquote(urlparse(index_url).path or "")
+    starting_author_slug = _author_slug_from_path(start_path_dec)
+
+    queue: Deque[str] = deque([index_url])
+    visited_index_pages: Set[str] = set()
+    found_books: List[str] = []
+    seen_books: Set[str] = set()
+
+    while (
+        queue
+        and len(visited_index_pages) < max_index_pages
+        and len(found_books) < max_books
+    ):
+        page_url = queue.popleft()
+        if page_url in visited_index_pages:
+            continue
+        visited_index_pages.add(page_url)
+        try:
+            html = fetch_html(page_url)
+        except Exception:
+            continue
+        soup = BeautifulSoup(html, "lxml")
+
+        for a in soup.find_all("a", href=True):
+            link = _clean_link(page_url, a.get("href"))
+            if not link or not _same_domain(index_url, link):
+                continue
+            path_dec = unquote(urlparse(link).path or "")
+            if not _looks_like_book_page_path(path_dec) or _is_books_index_path(path_dec):
+                continue
+            if link not in seen_books:
+                seen_books.add(link)
+                found_books.append(link)
+                if len(found_books) >= max_books:
+                    break
+
+        if len(visited_index_pages) < max_index_pages:
+            for a in soup.find_all("a", href=True):
+                link = _clean_link(page_url, a.get("href"))
+                if not link or not _same_domain(index_url, link):
+                    continue
+                path_dec = unquote(urlparse(link).path or "")
+                slug = _author_slug_from_path(path_dec)
+                if starting_author_slug:
+                    allow = slug == starting_author_slug
+                else:
+                    allow = _is_index_path(path_dec) or slug is not None
+                if allow and link not in visited_index_pages:
+                    queue.append(link)
+
+    return found_books[:max_books]
