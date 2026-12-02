@@ -69,13 +69,16 @@ class VerificationResult:
 
     @property
     def errors(self) -> List[VerificationIssue]:
+        """Return only error-severity verification issues."""
         return [issue for issue in self.issues if issue.severity == "error"]
 
     @property
     def warnings(self) -> List[VerificationIssue]:
+        """Return only warning-severity verification issues."""
         return [issue for issue in self.issues if issue.severity == "warning"]
 
     def summary(self) -> str:
+        """Return a one-line human-readable verification summary."""
         status = "VALID" if self.valid else "INVALID"
         return (
             f"{status}: {self.source} "
@@ -83,6 +86,7 @@ class VerificationResult:
         )
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the verification result into a JSON-friendly dictionary."""
         return {
             "source": self.source,
             "valid": self.valid,

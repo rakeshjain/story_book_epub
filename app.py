@@ -137,6 +137,7 @@ def _fetch_chapters(
 
 
 def main() -> None:
+    """Render the Streamlit UI and handle Single and Batch EPUB workflows."""
     st.set_page_config(page_title=APP_TITLE, page_icon="📚", layout="wide")
     st.title("📚 eBanglaLibrary → EPUB")
     st.caption(

@@ -42,6 +42,7 @@ SESSION_HEADERS = {
 
 _HTTP_SESSION: Optional[requests.Session] = None
 
+# Use segment/token boundaries so legitimate paths like "/wp-content/uploads/" are not matched by "ads".
 _SKIP_IMAGE_PATH_RE = re.compile(
     r"(?:^|[/_.-])("
     r"logo|favicon|sprite|ads?|advert|banner|placeholder|"
@@ -517,6 +518,7 @@ def is_allowed_url(
 
 
 def pretty_display_name_from_url(u: str) -> str:
+    """Derive a human-readable display name from the final URL path segment."""
     try:
         p = urlparse(u)
         path = (p.path or "/").rstrip("/")
@@ -575,6 +577,7 @@ def parse_title_author_from_html(
 
 
 def derive_author_full(html: str, author_token: Optional[str]) -> Optional[str]:
+    """Expand an abbreviated author token using nearby Bengali text from the page."""
     if not html or not author_token:
         return author_token
     try:
@@ -598,6 +601,7 @@ def derive_author_full(html: str, author_token: Optional[str]) -> Optional[str]:
 
 
 def page_indicates_edited(html: str) -> bool:
+    """Return True if the page text contains Bengali editorial markers."""
     if not html:
         return False
     text = BeautifulSoup(html, "lxml").get_text(" ", strip=True)
