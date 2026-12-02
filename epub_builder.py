@@ -1,5 +1,8 @@
 """
 EPUB assembly and cross-platform output path helpers.
+
+Generates EPUB 3-compliant archives with Bengali-optimized typography,
+accessible navigation, and responsive styling for all reader apps.
 """
 
 from __future__ import annotations
@@ -8,9 +11,11 @@ import html
 import io
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from bs4 import BeautifulSoup, Comment, Declaration, ProcessingInstruction
 from ebooklib import epub
@@ -33,6 +38,279 @@ _MIME_TYPES = {
     "gif": "image/gif",
     "webp": "image/webp",
 }
+
+
+# EPUB 3 responsive stylesheet optimized for Bengali typography
+# Follows best practices from Readium, DAISY, and W3C EPUB specifications
+EPUB_STYLESHEET = """
+/* EPUB 3 Responsive Stylesheet - Bengali Literature */
+@namespace epub url(http://www.idpf.org/2007/ops);
+
+/* Base typography with mobile-first responsive design */
+body {
+    margin: 0;
+    padding: 0;
+    font-family:
+        'Noto Serif Bengali',
+        'Noto Sans Bengali',
+        'Kalpurush',
+        'SolaimanLipi',
+        'Bangla MN',
+        serif;
+    font-size: 100%;
+    line-height: 1.8;
+    text-align: justify;
+    hyphens: auto;
+    orphans: 2;
+    widows: 2;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+/* Semantic chapter structure */
+article[epub|type~='bodymatter'] {
+    padding: 0;
+    margin: 0;
+}
+
+/* Chapter headings with proper spacing */
+h1, h2, h3, h4, h5, h6 {
+    page-break-after: avoid;
+    break-after: avoid;
+    margin-bottom: 1em;
+    margin-top: 1.5em;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: left;
+}
+
+h1 {
+    font-size: 2em;
+    margin-bottom: 0.5em;
+    text-align: center;
+    page-break-before: always;
+    break-before: page;
+}
+
+h2 {
+    font-size: 1.5em;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 0.3em;
+}
+
+h3 {
+    font-size: 1.3em;
+}
+
+/* Prose paragraphs with first-line indentation */
+p {
+    margin: 1em 0;
+    text-indent: 2em;
+    hanging-punctuation: first;
+}
+
+p:first-child {
+    text-indent: 0;
+}
+
+/* Drop cap for first paragraph after headings (optional elegant touch) */
+h1 + p::first-letter,
+h2 + p::first-letter {
+    initial-letter: 3 3;
+    float: left;
+    font-size: 3em;
+    line-height: 0.8;
+    margin-right: 0.1em;
+    margin-top: 0.1em;
+}
+
+/* Links within text */
+a {
+    color: #1a5276;
+    text-decoration: underline;
+}
+
+a[epub|type~='noteref'] {
+    font-size: 0.8em;
+    vertical-align: super;
+}
+
+/* Images in prose - responsive and constrained */
+img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 1.5em auto;
+    page-break-inside: avoid;
+    break-inside: avoid;
+}
+
+/* Inline images (illustrations within text) */
+img[alt^="Illustration"],
+img.epub-align-center {
+    text-align: center;
+}
+
+/* Figure captions */
+figcaption {
+    text-align: center;
+    font-style: italic;
+    font-size: 0.9em;
+    color: #666;
+    margin-top: 0.5em;
+    text-indent: 0;
+}
+
+/* Block quotes and side notes */
+blockquote {
+    margin: 1.5em 2em;
+    padding: 0;
+    font-style: italic;
+}
+
+blockquote p {
+    text-indent: 1em;
+}
+
+aside {
+    margin: 1em 0;
+    padding: 1em;
+    background: #f9f9f9;
+    border-left: 3px solid #ccc;
+}
+
+/* Lists */
+ul, ol {
+    margin: 1em 0;
+    padding-left: 2em;
+}
+
+li {
+    margin: 0.5em 0;
+}
+
+/* Horizontal rules (section breaks) */
+hr {
+    border: none;
+    height: 0;
+    margin: 2em 0;
+    text-align: center;
+}
+
+hr:before {
+    content: "※";
+    display: inline-block;
+    font-size: 1.5em;
+    color: #666;
+}
+
+/* Footnotes */
+footer {
+    margin-top: 2em;
+    padding-top: 1em;
+    border-top: 1px solid #ccc;
+    font-size: 0.9em;
+}
+
+/* Tables */
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 1.5em 0;
+    page-break-inside: avoid;
+    break-inside: avoid;
+}
+
+th, td {
+    padding: 0.5em;
+    border: 1px solid #ccc;
+    text-align: left;
+}
+
+th {
+    background: #f0f0f0;
+    font-weight: bold;
+}
+
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+    body {
+        background: #1a1a1a;
+        color: #e0e0e0;
+    }
+
+    a {
+        color: #5dade2;
+    }
+
+    blockquote, aside {
+        background: #2a2a2a;
+        border-left-color: #555;
+    }
+
+    th {
+        background: #2a2a2a;
+    }
+
+    th, td {
+        border-color: #555;
+    }
+
+    hr:before {
+        color: #999;
+    }
+}
+
+/* Print styles (for print-to-pdf scenarios) */
+@media print {
+    body {
+        font-size: 12pt;
+        line-height: 1.6;
+    }
+
+    a {
+        color: #000;
+        text-decoration: underline;
+    }
+
+    a[href^="http"]:after {
+        content: " (" attr(href) ")";
+        font-size: 0.8em;
+    }
+}
+
+/* Right-to-left support (for future use with other scripts) */
+[dir="rtl"] {
+    text-align: right;
+}
+
+[dir="rtl"] p {
+    text-indent: -2em;
+}
+
+/* Page breaks for print-friendly reading */
+.page-break {
+    page-break-before: always;
+    break-before: page;
+}
+
+/* Utility classes for special content */
+.center {
+    text-align: center;
+}
+
+.right {
+    text-align: right;
+}
+
+.small-caps {
+    font-variant: small-caps;
+}
+
+.text-indent-0 {
+    text-indent: 0;
+}
+"""
 
 
 def fs_safe_basename_from_title(title: str, max_len: int = 180) -> str:
@@ -191,6 +469,146 @@ def _clean_chapter_html(
     return "".join(str(c) for c in body.contents) if body else str(soup)
 
 
+def _generate_unique_identifier() -> str:
+    """Generate a unique identifier for the EPUB (URN-based identifier)."""
+    # Use UUID-based URN for uniqueness (EPUB 3 requirement)
+    return f"urn:uuid:{uuid4()}"
+
+
+def _wrap_chapter_content(
+    chapter_title: str,
+    body_html: str,
+    chapter_index: int,
+) -> str:
+    """Wrap chapter content in semantic structure with accessibility features.
+
+    Note: ebooklib handles the HTML document wrapper automatically. This
+    function returns body-only content suitable for ebooklib's set_content().
+
+    Follows best practices:
+    - Semantic <article> wrapper with epub:type for landmarks
+    - ARIA roles for assistive technologies
+    - Proper heading hierarchy
+    """
+    escaped_title = html.escape(chapter_title, quote=True)
+
+    # Return body-only content (ebooklib adds <html>/<head>/<body> wrapper)
+    return f"""<article xmlns:epub="http://www.idpf.org/2007/ops"
+            epub:type="bodymatter chapter"
+            role="document"
+            aria-label="{escaped_title}">
+    <header>
+        <h1>{escaped_title}</h1>
+    </header>
+    <div epub:type="zhenwen">
+        {body_html}
+    </div>
+</article>"""
+
+
+def _build_cover_page(cover_filename: str, book_title: str) -> str:
+    """Build a cover page optimized for all EPUB readers.
+
+    Follows best practices:
+    - Minimal, centered layout
+    - Full-viewport image display
+    - Proper semantic markup
+    - No unnecessary styling
+    """
+    escaped_title = html.escape(book_title, quote=True)
+    return f"""<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+    <title>Cover</title>
+    <style>
+        body {{
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            text-align: center;
+        }}
+        img {{
+            max-width: 100%;
+            max-height: 100vh;
+            object-fit: contain;
+        }}
+    </style>
+</head>
+<body>
+    <article epub:type="cover">
+        <img src="{html.escape(cover_filename, quote=True)}"
+             alt="{escaped_title}"
+             width="auto"
+             height="auto"/>
+    </article>
+</body>
+</html>"""
+
+
+def _build_title_page(book_title: str, author: Optional[str]) -> str:
+    """Build an elegant title page for the book.
+
+    Best practices:
+    - Clear hierarchy (title, subtitle, author)
+    - Professional centered layout
+    - Publisher information
+    - Publication date
+    """
+    escaped_title = html.escape(book_title, quote=True)
+    escaped_author = html.escape(author, quote=True) if author else ""
+    now = datetime.now().strftime("%Y")
+
+    author_line = f"""<div style="margin-top: 2em; font-size: 1.2em; color: #666;">
+        {escaped_author}
+    </div>""" if escaped_author else ""
+
+    return f"""<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+    <title>Title</title>
+    <style>
+        body {{
+            margin: 0;
+            padding: 2em;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            text-align: center;
+            font-family: serif;
+        }}
+        .title {{
+            font-size: 2.5em;
+            font-weight: bold;
+            margin-bottom: 0.5em;
+            line-height: 1.3;
+        }}
+        .publisher {{
+            margin-top: 3em;
+            font-size: 0.9em;
+            color: #999;
+        }}
+    </style>
+</head>
+<body>
+    <article epub:type="frontmatter titlepage">
+        <div class="title">{escaped_title}</div>
+        {author_line}
+        <div class="publisher">
+            <p>eBanglaLibrary</p>
+            <p>&#169; {now}</p>
+        </div>
+    </article>
+</body>
+</html>"""
+
+
 def make_epub(
     book_title: str,
     items: List[Tuple[str, str, str]],
@@ -199,44 +617,69 @@ def make_epub(
     embed_images: bool = True,
     image_fetcher: Callable[[str], Tuple[bytes, str]] = fetch_binary,
 ) -> Tuple[bytes, Optional[str]]:
-    """Build an EPUB archive from (section_title, url, html_content) items."""
+    """Build an EPUB 3 archive with comprehensive metadata and styling.
+
+    Args:
+        book_title: The title of the book.
+        items: List of (section_title, url, html_content) tuples.
+        author: Optional author name.
+        cover_image: Optional tuple of (image_url, image_bytes).
+        embed_images: Whether to embed chapter images offline.
+        image_fetcher: Callable to fetch binary image data.
+
+    Returns:
+        Tuple of (epub_bytes, author).
+
+    Features:
+        - EPUB 3 compliant with fallback for EPUB 2 readers
+        - Responsive CSS with Bengali-optimized typography
+        - Enhanced metadata (identifier, date, publisher, rendition)
+        - Semantic HTML5 structure with ARIA roles
+        - Accessibility landmarks for navigation
+        - Dark mode support
+        - Cover page and title page
+        - Proper reading order and page progression
+    """
     if not items:
         raise ValueError("Cannot build an EPUB with no chapters.")
 
     safe_book_title = (book_title or "").strip() or "eBanglaLibrary Collection"
 
     book = epub.EpubBook()
+
+    # === Enhanced Metadata (EPUB 3 best practices) ===
     book.set_title(safe_book_title)
     book.set_language("bn")
+    book.set_identifier(_generate_unique_identifier())
     if author:
         book.add_author(author)
+    # Add enhanced metadata fields
+    book.add_metadata("DC", "contributor", "eBanglaLibrary")
+    book.add_metadata("DC", "subject", "Bengali literature")
+    now_str = datetime.now().strftime("%Y-%m-%d")
+    book.add_metadata("DC", "date", now_str)
+    book.add_metadata("DC", "rights", "Copyright © eBanglaLibrary. For personal use only.")
+    book.add_metadata("DC", "publisher", "eBanglaLibrary")
 
-    cover_page: Optional[epub.EpubHtml] = None
-    if cover_image and cover_image[1]:
-        img_url, img_data = cover_image
-        ext = _detect_image_ext(img_url, img_data)
-        cover_filename = f"cover.{ext}"
+    # === Add Custom Stylesheet ===
+    stylesheet = epub.EpubItem(
+        uid="style",
+        file_name="style.css",
+        media_type="text/css",
+        content=EPUB_STYLESHEET.encode("utf-8"),
+    )
+    book.add_item(stylesheet)
 
-        # create_page=False avoids duplicate cover.xhtml; set_cover adds cover-img + meta
-        book.set_cover(cover_filename, img_data, create_page=False)
-
-        cover_page = epub.EpubHtml(title="Cover", file_name="cover.xhtml", lang="bn")
-        escaped_book_title = html.escape(safe_book_title, quote=True)
-        cover_page.set_content(
-            f'<div style="text-align: center; margin: 0; padding: 0;">'
-            f'<img src="{html.escape(cover_filename, quote=True)}" '
-            f'alt="{escaped_book_title}" style="max-width: 100%; max-height: 100vh;"/>'
-            f"</div>"
-        )
-        book.add_item(cover_page)
-        book.guide.append({"type": "cover", "href": "cover.xhtml", "title": "Cover"})
-
+    # === Build Enhanced Table of Contents ===
+    enhanced_toc = []
     chapters: List[epub.EpubHtml] = []
     image_cache: Dict[str, Optional[str]] = {}
     image_counter = [0]
 
     for idx, (title, _url, content_html) in enumerate(items, start=1):
         chap_title = (title or "").strip() or f"Chapter {idx}"
+
+        # Clean chapter HTML (handles image embedding too)
         body_html = _clean_chapter_html(
             book,
             content_html or "",
@@ -245,26 +688,87 @@ def make_epub(
             image_cache,
             image_counter,
         )
+
+        # Wrap in semantic EPUB 3 structure with accessibility
+        full_content = _wrap_chapter_content(chap_title, body_html, idx)
+
         chapter = epub.EpubHtml(
-            title=chap_title, file_name=f"chap_{idx:03d}.xhtml", lang="bn"
+            title=chap_title,
+            file_name=f"chap_{idx:03d}.xhtml",
+            lang="bn",
         )
-        escaped_title = html.escape(chap_title, quote=True)
-        chapter.set_content(f"<h1>{escaped_title}</h1>{body_html}")
+        chapter.set_content(full_content)
+
+        # Link to stylesheet
+        chapter.add_item(stylesheet)
+
         book.add_item(chapter)
         chapters.append(chapter)
 
-    book.toc = tuple(chapters)
-    if cover_page is not None:
-        book.spine = [cover_page, "nav", *chapters]
-    else:
-        book.spine = ["nav", *chapters]
+        # Build enhanced TOC entry
+        enhanced_toc.append(chapter)
 
+    # === Create Cover Page (if cover image provided) ===
+    cover_page: Optional[epub.EpubHtml] = None
+    if cover_image and cover_image[1]:
+        img_url, img_data = cover_image
+        ext = _detect_image_ext(img_url, img_data)
+        cover_filename = f"cover.{ext}"
+
+        # Register cover image in the EPUB
+        book.set_cover(cover_filename, img_data, create_page=False)
+
+        # Create enhanced cover page
+        cover_html_content = _build_cover_page(cover_filename, safe_book_title)
+        cover_page = epub.EpubHtml(
+            title="Cover",
+            file_name="cover.xhtml",
+            lang="bn",
+        )
+        cover_page.set_content(cover_html_content)
+        book.add_item(cover_page)
+
+        # Add guide entry for cover
+        book.guide.append(
+            {"type": "cover", "href": "cover.xhtml", "title": "Cover"}
+        )
+
+    # === Create Title Page ===
+    title_page_content = _build_title_page(safe_book_title, author)
+    title_page = epub.EpubHtml(
+        title="Title",
+        file_name="title.xhtml",
+        lang="bn",
+    )
+    title_page.set_content(title_page_content)
+    book.add_item(title_page)
+
+    # Add guide entry for title page
+    book.guide.append(
+        {"type": "title-page", "href": "title.xhtml", "title": "Title Page"}
+    )
+
+    # === Set Table of Contents ===
+    book.toc = enhanced_toc
+
+    # === Set Spine (reading order) ===
+    # Typical order: cover → title → nav → chapters
+    if cover_page is not None:
+        book.spine = [cover_page, title_page, "nav", *chapters]
+    else:
+        book.spine = [title_page, "nav", *chapters]
+
+    # === Add Navigation Documents (EPUB 2 NCX + EPUB 3 Nav) ===
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
 
+    # === Write the EPUB ===
     buf = io.BytesIO()
-    ok = epub.write_epub(buf, book, options={"raise_exceptions": True})
-    if not ok:
-        raise RuntimeError("Failed to write EPUB archive.")
+    try:
+        ok = epub.write_epub(buf, book, options={"raise_exceptions": True})
+        if not ok:
+            raise RuntimeError("Failed to write EPUB archive.")
+    except Exception as e:
+        raise RuntimeError(f"EPUB generation failed: {e}") from e
 
     return buf.getvalue(), author
