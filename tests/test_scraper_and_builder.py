@@ -124,6 +124,133 @@ class ScraperTests(unittest.TestCase):
         )
         self.assertEqual(cover[1], jpg_bytes)
 
+    def test_sanitize_removes_learndash_comments_and_login_modal(self) -> None:
+        lesson_wrapper_html = """
+        <!DOCTYPE html>
+        <html lang="bn">
+        <head><title>মহাসিন্ধুর ওপার থেকে (অন্তপর্ব : নরক গমন)</title></head>
+        <body>
+          <div class="ld-focus-content">
+            <h1>মহাসিন্ধুর ওপার থেকে (অন্তপর্ব : নরক গমন)</h1>
+            <div class="learndash learndash_post_sfwd-lessons">
+              <div class="learndash-wrapper">
+                <div class="ld-lesson-status"><span>0% Complete</span></div>
+                <div class="ld-tabs">
+                  <div class="ld-tabs-content">
+                    <div class="ld-tab-content ld-visible entry-content">
+                      <button class="bookmark">Bookmark</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="ld-table-list ld-topic-list">
+                  <a href="/topics/titas-1/">প্রথম ভাগ : তিতাস উদ্ধার – ১</a>
+                </div>
+              </div>
+            </div>
+            <div class="ld-focus-comments">
+              <div class="ld-focus-comments__heading">
+                <div class="ld-focus-comments__header">2 Comments</div>
+                <div class="ld-focus-comments__heading-actions">
+                  <button id="ld-expand-button-comments" class="ld-expand-button">
+                    <span class="ld-text">Collapse Comments</span>
+                  </button>
+                </div>
+              </div>
+              <div id="ld-comments" class="ld-focus-comments__comments ld-expanded">
+                <div id="comment-44531" class="ld-focus-comment">
+                  <div class="ld-comment-body">Nice story!</div>
+                </div>
+              </div>
+              <div id="respond" class="comment-respond">Leave a reply</div>
+            </div>
+            <div class="learndash-wrapper learndash-wrapper-login-modal ld-modal-closed">
+              <div class="ld-content">
+                <p class="ld-modal-heading">Register</p>
+                <p class="ld-modal-text">Don't have an account? Register one!</p>
+                <p><a href="#ld-user-register" class="ld-js-register-account">Register an Account</a></p>
+              </div>
+            </div>
+          </div>
+        </body>
+        </html>
+        """
+        _title, cleaned = scraper.extract_content(
+            "https://www.ebanglalibrary.com/lessons/wrapper/", lesson_wrapper_html
+        )
+        self.assertFalse(scraper.html_has_meaningful_content(cleaned))
+        self.assertNotIn("2 Comments", cleaned)
+        self.assertNotIn("Collapse Comments", cleaned)
+        self.assertNotIn("Nice story!", cleaned)
+        self.assertNotIn("Register an Account", cleaned)
+
+    def test_extract_landing_page_item_and_preserves_content_sidebar_wrap(self) -> None:
+        book_html = """
+        <!DOCTYPE html>
+        <html lang="bn">
+        <head><title>নীরেন ভাদুড়ি সমগ্র ৪ - সৌভিক চক্রবর্তী</title></head>
+        <body>
+          <div class="content-sidebar-wrap">
+            <main id="genesis-content" class="content">
+              <article class="entry entry-single">
+                <div class="entry-content entry-content-single">
+                  <div class="learndash learndash_post_sfwd-courses">
+                    <div class="learndash-wrapper">
+                      <div class="ld-tabs ld-tab-count-1">
+                        <div class="ld-tabs-content">
+                          <div class="ld-tab-content ld-visible entry-content" id="ld-tab-content-1">
+                            <h2>নীরেন ভাদুড়ি সমগ্র ৪ – সৌভিক চক্রবর্তী</h2>
+                            <p>কথামুখ</p>
+                            <p>অবশেষে ‘মহাসিন্ধুর ও’পার থেকে’ গল্পের শেষ খণ্ড প্রকাশিত হলো।</p>
+                            <button class="bookmark">Bookmark</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="ld-item-list ld-lesson-list">
+                        <a href="/lessons/part-1/">অন্তপর্ব</a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div id="comments" class="entry-comments">
+                  <ol class="comment-list"><li>পাঠকের মন্তব্য</li></ol>
+                </div>
+              </article>
+            </main>
+          </div>
+        </body>
+        </html>
+        """
+        # Landing page item must extract preface/blurb without TOC or comments
+        with patch.object(scraper, "_READABILITY_OK", False):
+            item = scraper.extract_landing_page_item(
+                "https://www.ebanglalibrary.com/books/niren-4/",
+                book_html,
+                title="নীরেন ভাদুড়ি সমগ্র ৪",
+            )
+        self.assertIsNotNone(item)
+        assert item is not None
+        sec_title, sec_url, sec_html = item
+        self.assertEqual(sec_title, "নীরেন ভাদুড়ি সমগ্র ৪")
+        self.assertEqual(sec_url, "https://www.ebanglalibrary.com/books/niren-4/")
+        self.assertIn("কথামুখ", sec_html)
+        self.assertIn("মহাসিন্ধুর ও’পার থেকে", sec_html)
+        self.assertNotIn("নীরেন ভাদুড়ি সমগ্র ৪ – সৌভিক চক্রবর্তী", sec_html)
+        self.assertNotIn("পাঠকের মন্তব্য", sec_html)
+        self.assertNotIn("অন্তপর্ব", sec_html)
+        self.assertNotIn("Bookmark", sec_html)
+
+        # Archive index pages must not be treated as book landing page content
+        self.assertIsNone(
+            scraper.extract_landing_page_item(
+                "https://www.ebanglalibrary.com/books/", book_html
+            )
+        )
+        self.assertIsNone(
+            scraper.extract_landing_page_item(
+                "https://www.ebanglalibrary.com/authors/some-author/page/2/", book_html
+            )
+        )
+
 
 class EpubBuilderTests(unittest.TestCase):
     def test_fs_safe_basename_and_path_traversal_guard(self) -> None:
@@ -238,6 +365,63 @@ class EpubBuilderTests(unittest.TestCase):
         res = epub_verifier.verify_epub_bytes(data, source="e2e.epub")
         self.assertTrue(res.valid, msg=res.issues)
         self.assertEqual(res.errors, [])
+
+    def test_end_to_end_book_landing_page_and_clean_chapter_order(self) -> None:
+        book_html = """
+        <!DOCTYPE html>
+        <html lang="bn">
+        <head><title>বইয়ের নাম - লেখক</title></head>
+        <body>
+          <div class="ld-tab-content ld-visible entry-content">
+            <h2>বইয়ের নাম – লেখক</h2>
+            <p>ভূমিকা: এটি বইয়ের প্রথম পাতার বিষয়বস্তু।</p>
+          </div>
+          <div class="entry-comments"><p>Reader comment</p></div>
+        </body>
+        </html>
+        """
+        chapter_html = """
+        <!DOCTYPE html>
+        <html lang="bn">
+        <head><title>প্রথম অধ্যায়</title></head>
+        <body>
+          <div class="ld-tab-content ld-visible entry-content">
+            <p>প্রথম অধ্যায়ের মূল গল্প শুরু হলো।</p>
+          </div>
+          <div class="ld-focus-comments">
+            <div class="ld-focus-comments__header">2 Comments</div>
+            <button id="ld-expand-button-comments">Collapse Comments</button>
+          </div>
+        </body>
+        </html>
+        """
+        landing_item = scraper.extract_landing_page_item(
+            "https://www.ebanglalibrary.com/books/test-book/",
+            book_html,
+            title="বইয়ের নাম",
+        )
+        self.assertIsNotNone(landing_item)
+        assert landing_item is not None
+        chap_title, chap_clean = scraper.extract_content(
+            "https://www.ebanglalibrary.com/topics/chap-1/", chapter_html
+        )
+        items = [
+            landing_item,
+            (chap_title, "https://www.ebanglalibrary.com/topics/chap-1/", chap_clean),
+        ]
+        data, _ = epub_builder.make_epub("বইয়ের নাম – লেখক", items, author="লেখক")
+        res = epub_verifier.verify_epub_bytes(data, source="landing_e2e.epub")
+        self.assertTrue(res.valid, msg=res.issues)
+        self.assertEqual(res.errors, [])
+        self.assertEqual(res.warnings, [])
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            chap1 = zf.read("EPUB/chap_001.xhtml").decode("utf-8")
+            chap2 = zf.read("EPUB/chap_002.xhtml").decode("utf-8")
+            self.assertIn("ভূমিকা: এটি বইয়ের প্রথম পাতার বিষয়বস্তু।", chap1)
+            self.assertNotIn("Reader comment", chap1)
+            self.assertIn("প্রথম অধ্যায়ের মূল গল্প শুরু হলো।", chap2)
+            self.assertNotIn("2 Comments", chap2)
+            self.assertNotIn("Collapse Comments", chap2)
 
 
 if __name__ == "__main__":

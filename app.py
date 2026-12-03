@@ -30,6 +30,7 @@ from scraper import (
     discover_links,
     extract_content,
     extract_cover_image,
+    extract_landing_page_item,
     extract_lesson_pairs_from_book_page,
     extract_lessons_from_book_page,
     fetch_html as _fetch_html_uncached,
@@ -244,6 +245,7 @@ def main() -> None:
         block_invalid_output = st.checkbox(
             "Skip saving corrupt EPUBs", value=True, disabled=not verify_output
         )
+        overwrite_existing = st.checkbox("Overwrite existing EPUBs", value=False)
         if st.button("Verify existing EPUBs in output/"):
             existing_results = verify_epub_directory(OUTPUT_DIR)
             if not existing_results:
@@ -285,22 +287,33 @@ def main() -> None:
                 except ValueError as exc:
                     st.error(str(exc))
                     st.stop()
-            if not discovered:
-                st.error("No links discovered. Adjust depth/filters and try again.")
-                st.stop()
-            st.success(f"Discovered {len(discovered)} links.")
             try:
                 start_html_for_meta = fetch_html(start_url)
             except Exception:
                 start_html_for_meta = None
-            if start_html_for_meta:
+
+            if not discovered:
+                landing_only = (
+                    extract_landing_page_item(start_url, start_html_for_meta)
+                    if start_html_for_meta
+                    else None
+                )
+                if landing_only is None:
+                    st.error("No links discovered. Adjust depth/filters and try again.")
+                    st.stop()
+                st.info("No child chapter links found; packing landing page content.")
+            else:
+                st.success(f"Discovered {len(discovered)} links.")
+
+            if start_html_for_meta and discovered:
                 pairs = extract_lesson_pairs_from_book_page(start_url, start_html_for_meta)
                 name_map = {url: name for (name, url) in pairs}
-            display_names = [
-                name_map.get(u) or pretty_display_name_from_url(u) for u in discovered
-            ]
-            st.dataframe({"name": display_names, "url": discovered})
-            raw_urls = discovered
+            if discovered:
+                display_names = [
+                    name_map.get(u) or pretty_display_name_from_url(u) for u in discovered
+                ]
+                st.dataframe({"name": display_names, "url": discovered})
+            raw_urls = discovered or [start_url]
         else:
             st.warning(
                 "Batch mode uses the button below. Choose Manual or Crawl for single EPUB packing."
@@ -321,15 +334,23 @@ def main() -> None:
         author_meta: Optional[str] = None
         raw_full_title: Optional[str] = None
         meta_title_only: Optional[str] = None
+        landing_item: Optional[Tuple[str, str, str]] = None
         if start_html_for_meta:
             raw_full_title, meta_title_only, author_meta = parse_title_author_from_html(
                 start_html_for_meta
+            )
+            landing_item = extract_landing_page_item(
+                start_url,
+                start_html_for_meta,
+                title=meta_title_only or raw_full_title,
             )
             early_base = build_output_basename(
                 raw_full_title, meta_title_only, author_meta, start_html_for_meta
             )
             early_path = resolve_output_path(OUTPUT_DIR, early_base, author=author_meta)
-            if _serve_existing_if_valid(early_path, f"{early_base}.epub"):
+            if not overwrite_existing and _serve_existing_if_valid(
+                early_path, f"{early_base}.epub"
+            ):
                 st.stop()
 
         progress = st.progress(0)
@@ -341,6 +362,8 @@ def main() -> None:
             progress_bar=progress,
             status_slot=status,
         )
+        if landing_item is not None and all(u != start_url for _, u, _ in items):
+            items.insert(0, landing_item)
 
         if not items:
             st.error("No items extracted. Please check the URLs.")
@@ -388,7 +411,7 @@ def main() -> None:
         out_path = resolve_output_path(OUTPUT_DIR, out_base, author=author)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-        if _serve_existing_if_valid(out_path, f"{out_base}.epub"):
+        if not overwrite_existing and _serve_existing_if_valid(out_path, f"{out_base}.epub"):
             st.stop()
 
         if verify_output:
@@ -462,7 +485,11 @@ def main() -> None:
                 out_path = resolve_output_path(OUTPUT_DIR, out_base, author=meta_author)
                 os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-                if os.path.exists(out_path) and verify_epub_file(out_path).valid:
+                if (
+                    not overwrite_existing
+                    and os.path.exists(out_path)
+                    and verify_epub_file(out_path).valid
+                ):
                     status.write(f"Skipping existing valid file: {out_path}")
                     overall.progress(b_idx / len(book_urls))
                     continue
@@ -477,40 +504,51 @@ def main() -> None:
                 pairs = extract_lesson_pairs_from_book_page(book_url, book_html)
                 lesson_name_map = {url: name for (name, url) in pairs}
                 lessons = extract_lessons_from_book_page(book_url, book_html)[:per_book_cap]
-                if not lessons:
-                    st.warning(f"No chapters found for book: {book_url}")
-                else:
-                    items = _fetch_chapters(
-                        lessons, name_map=lesson_name_map, status_slot=status
-                    )
-                    if not items:
-                        st.warning(f"No chapters extracted for book: {book_url}")
-                    else:
-                        data, author = make_epub(
-                            book_title,
-                            items,
-                            author=meta_author,
-                            cover_image=cover_image,
-                            embed_images=embed_images,
-                        )
-                        final_path = resolve_output_path(OUTPUT_DIR, out_base, author=author)
-                        os.makedirs(os.path.dirname(final_path), exist_ok=True)
+                landing_item = extract_landing_page_item(
+                    book_url,
+                    book_html,
+                    title=meta_title_only or raw_full_title,
+                )
+                items = (
+                    _fetch_chapters(lessons, name_map=lesson_name_map, status_slot=status)
+                    if lessons
+                    else []
+                )
+                if landing_item is not None and all(u != book_url for _, u, _ in items):
+                    items.insert(0, landing_item)
 
-                        if os.path.exists(final_path) and verify_epub_file(final_path).valid:
-                            status.write(f"Skipping existing valid file: {final_path}")
-                        elif (
-                            verify_output
-                            and not _render_verification_result(
-                                verify_epub_bytes(data, source=f"{out_base}.epub")
-                            )
-                            and block_invalid_output
-                        ):
-                            st.error(f"Skipped saving corrupt EPUB: {final_path}")
-                        else:
-                            with open(final_path, "wb") as f:
-                                f.write(data)
-                            saved_files.append(final_path)
-                            st.write(f"Saved: {final_path}")
+                if not items:
+                    st.warning(f"No chapters extracted for book: {book_url}")
+                else:
+                    data, author = make_epub(
+                        book_title,
+                        items,
+                        author=meta_author,
+                        cover_image=cover_image,
+                        embed_images=embed_images,
+                    )
+                    final_path = resolve_output_path(OUTPUT_DIR, out_base, author=author)
+                    os.makedirs(os.path.dirname(final_path), exist_ok=True)
+
+                    if (
+                        not overwrite_existing
+                        and os.path.exists(final_path)
+                        and verify_epub_file(final_path).valid
+                    ):
+                        status.write(f"Skipping existing valid file: {final_path}")
+                    elif (
+                        verify_output
+                        and not _render_verification_result(
+                            verify_epub_bytes(data, source=f"{out_base}.epub")
+                        )
+                        and block_invalid_output
+                    ):
+                        st.error(f"Skipped saving corrupt EPUB: {final_path}")
+                    else:
+                        with open(final_path, "wb") as f:
+                            f.write(data)
+                        saved_files.append(final_path)
+                        st.write(f"Saved: {final_path}")
             except Exception as exc:
                 st.error(f"Book failed: {book_url} ({exc})")
 

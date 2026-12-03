@@ -275,8 +275,38 @@ def extract_cover_image(
 
 
 def _norm_text(s: str) -> str:
-    """Normalize whitespace and case for heading matching."""
-    return re.sub(r"\s+", " ", (s or "").strip().lower())
+    """Normalize whitespace, dashes, and case for heading matching."""
+    normalized = re.sub(r"[–—−]", "-", (s or "").strip().lower())
+    return re.sub(r"\s+", " ", normalized)
+
+
+# WordPress / LearnDash boilerplate classes and IDs to strip during sanitization.
+# Avoid matching broad wrappers like `content-sidebar-wrap`, `learndash-wrapper`, or `ld-tabs`
+# that wrap `.ld-tab-content.entry-content` on eBanglaLibrary pages.
+_BOILERPLATE_ATTR_RE = re.compile(
+    r"(?:^|\s)(?:"
+    r"comments?|commentlist|commentform|respond|reply|share|social|"
+    r"breadcrumbs?|sidebar|widget|advert|ad-[a-z0-9_-]*|"
+    r"entry-comments|comments-area|comment-respond|comment-list|comment-body|comment-content|"
+    r"comment-reply(?:-link|-title)?|comment-form(?:-[a-z0-9_-]+)?|comment-notes|"
+    r"wp-block-comments|disqus_thread|reply-title|"
+    r"comment-\d+|article-comment-\d+|"
+    r"ld-focus-comments?(?:__[a-z0-9_-]+)?|ld-focus-comment|"
+    r"ld-comments?(?:-[a-z0-9_-]+)?|ld-comment(?:-[a-z0-9_-]+)?|ld-expand-button-comments|"
+    r"ld-lesson-status|ld-lesson-topic-list|ld-table-list|ld-item-list|ld-lesson-list|ld-topic-list|"
+    r"ld-content-actions|ld-tabs-navigation|ld-breadcrumbs|ld-course-status|"
+    r"ld-focus-header|ld-focus-sidebar|"
+    r"ld-modal(?:-[a-z0-9_-]+)?|ld-login-modal(?:-[a-z0-9_-]+)?|"
+    r"learndash-wrapper-login-modal|ld-js-register-account|"
+    r"related-posts|site-header|site-footer|nav-primary|nav-secondary|genesis-sidebar|"
+    r"adjacent-entry-pagination"
+    r")(?:\s|$)",
+    re.I,
+)
+_META_EXACT_RE = re.compile(r"(entry-meta|post-meta|postmetadata|meta-info)", re.I)
+_ARCHIVE_INDEX_PATH_RE = re.compile(
+    r"^/(?:books|authors)(?:/page/\d+)?/?$|^/authors/[^/]+(?:/page/\d+)?/?$"
+)
 
 
 def sanitize_article_html(html_fragment: str) -> str:
@@ -299,15 +329,7 @@ def sanitize_article_html(html_fragment: str) -> str:
     ):
         tag.decompose()
 
-    # 2) Remove LearnDash course navigation / status widgets and common boilerplate classes
-    boilerplate_re = re.compile(
-        r"(^|\s)(comments?|respond|reply|share|social|breadcrumb|breadcrumbs|sidebar|widget|"
-        r"advert|ad-|ld-lesson-status|ld-lesson-topic-list|ld-table-list|"
-        r"ld-content-actions|ld-tabs|ld-breadcrumbs|ld-course-status|learndash-wrapper)(\s|$)",
-        re.I,
-    )
-    meta_exact_re = re.compile(r"(entry-meta|post-meta|postmetadata|meta-info)", re.I)
-
+    # 2) Remove LearnDash course navigation / status widgets, comment threads, and boilerplate classes
     to_remove = []
     for el in soup.find_all(True):
         el_id = el.get("id") or ""
@@ -315,18 +337,21 @@ def sanitize_article_html(html_fragment: str) -> str:
         el_classes = " ".join(el_classes_raw) if isinstance(el_classes_raw, list) else str(el_classes_raw or "")
         el_role = el.get("role") or ""
         combined = f"{el_id} {el_classes} {el_role}"
-        if boilerplate_re.search(combined) or meta_exact_re.search(combined):
+        if _BOILERPLATE_ATTR_RE.search(combined) or _META_EXACT_RE.search(combined):
             to_remove.append(el)
     for el in to_remove:
         if getattr(el, "parent", None) is not None:
             el.decompose()
 
-    # 3) Remove explicit comment-prompt blocks without harming Bengali story prose
+    # 3) Remove explicit comment-prompt blocks and comment count headers without harming Bengali story prose
     comment_prompt_re = re.compile(
-        r"^(leave a comment|leave a reply|মন্তব্য\s*(করুন|লিখুন)|প্রতিক্রিয়া\s*(জানান|দিন))\b",
+        r"^(?:"
+        r"(?:leave a comment|leave a reply|মন্তব্য\s*(?:করুন|লিখুন)|প্রতিক্রিয়া\s*(?:জানান|দিন))\b|"
+        r"(?:\d+\s+comments?|(?:collapse|expand)\s+comments?)$"
+        r")",
         re.I,
     )
-    for tag_name in ("p", "div", "h2", "h3", "h4", "span"):
+    for tag_name in ("p", "div", "h2", "h3", "h4", "span", "button"):
         for el in list(soup.find_all(tag_name)):
             txt = el.get_text(" ", strip=True)
             if txt and len(txt) <= 80 and comment_prompt_re.search(txt):
@@ -418,11 +443,25 @@ def html_has_meaningful_content(html_fragment: str) -> bool:
 
 
 def extract_content(url: str, html: str) -> Tuple[str, str]:
-    """Return (title, clean_html) using readability (if available), then fallback selectors."""
+    """Return (title, clean_html) from LearnDash tab containers, readability, or fallback selectors."""
+    soup = BeautifulSoup(html, "lxml")
+    title_tag = soup.find(["h1", "h2", "title"]) or soup.title
+    fallback_title = title_tag.get_text(strip=True) if title_tag else "Untitled"
+
+    # Prefer LearnDash's primary visible content container when present so course TOCs,
+    # comments (.ld-focus-comments), login modals, and related-book grids are excluded.
+    ld_tab = soup.select_one(".ld-tab-content.ld-visible.entry-content") or soup.select_one(
+        ".ld-tab-content.entry-content"
+    )
+    if ld_tab is not None:
+        cleaned = sanitize_article_html(str(ld_tab))
+        cleaned = strip_redundant_headings(fallback_title, cleaned)
+        return fallback_title, cleaned
+
     if _READABILITY_OK and Document is not None:
         try:
             doc = Document(html)
-            title = doc.short_title() or "Untitled"
+            title = doc.short_title() or fallback_title or "Untitled"
             content_html = doc.summary(html_partial=True)
             if content_html:
                 cleaned = sanitize_article_html(content_html)
@@ -431,10 +470,6 @@ def extract_content(url: str, html: str) -> Tuple[str, str]:
                     return title, cleaned
         except Exception:
             pass
-
-    soup = BeautifulSoup(html, "lxml")
-    title_tag = soup.find(["h1", "h2", "title"]) or soup.title
-    title = title_tag.get_text(strip=True) if title_tag else "Untitled"
 
     candidates = [
         {"name": "article"},
@@ -457,13 +492,33 @@ def extract_content(url: str, html: str) -> Tuple[str, str]:
                 best = (text_len, n)
     if best is not None:
         cleaned = sanitize_article_html(str(best[1]))
-        cleaned = strip_redundant_headings(title, cleaned)
-        return title, cleaned
+        cleaned = strip_redundant_headings(fallback_title, cleaned)
+        return fallback_title, cleaned
 
     body = soup.body or soup
     cleaned = sanitize_article_html(str(body))
-    cleaned = strip_redundant_headings(title, cleaned)
-    return title, cleaned
+    cleaned = strip_redundant_headings(fallback_title, cleaned)
+    return fallback_title, cleaned
+
+
+def extract_landing_page_item(
+    url: str,
+    html: str,
+    title: Optional[str] = None,
+) -> Optional[Tuple[str, str, str]]:
+    """Extract clean frontmatter/landing-page content from a book or start URL if meaningful."""
+    if not url or not html:
+        return None
+    path_dec = unquote(urlparse(url).path or "")
+    if _ARCHIVE_INDEX_PATH_RE.match(path_dec):
+        return None
+
+    extracted_title, content_html = extract_content(url, html)
+    section_title = (title or "").strip() or extracted_title or "Introduction"
+    content_html = strip_redundant_headings(section_title, content_html)
+    if not html_has_meaningful_content(content_html):
+        return None
+    return section_title, url, content_html
 
 
 def _clean_link(base_url: str, href: str) -> Optional[str]:
