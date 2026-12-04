@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 from dataclasses import dataclass, field
@@ -17,6 +18,17 @@ from services.pipeline import (
     run_batch_epub_job,
     run_single_epub_job,
 )
+
+
+logger = logging.getLogger(__name__)
+
+MAX_CONCURRENT_JOBS = 4
+MAX_STORED_JOBS = 100
+MAX_LOGS_PER_JOB = 2000
+
+
+class JobCapacityError(RuntimeError):
+    """Raised when too many jobs are running concurrently."""
 
 
 def _utc_now() -> str:
@@ -69,11 +81,49 @@ class _JobRecord:
 class JobManager:
     """Thread-safe manager for asynchronous EPUB generation jobs."""
 
-    def __init__(self, output_dir: str = DEFAULT_OUTPUT_DIR) -> None:
+    def __init__(
+        self,
+        output_dir: str = DEFAULT_OUTPUT_DIR,
+        max_concurrent_jobs: int = MAX_CONCURRENT_JOBS,
+        max_stored_jobs: int = MAX_STORED_JOBS,
+    ) -> None:
         self.output_dir = output_dir
+        self._max_concurrent_jobs = max_concurrent_jobs
+        self._max_stored_jobs = max_stored_jobs
         self._lock = threading.RLock()
         self._jobs: Dict[str, _JobRecord] = {}
         self._job_order: List[str] = []
+
+    def _prune_old_jobs(self) -> None:
+        """Evict oldest completed/failed/cancelled jobs beyond max_stored_jobs."""
+        if len(self._job_order) < self._max_stored_jobs:
+            return
+        for jid in list(self._job_order):
+            if len(self._job_order) < self._max_stored_jobs:
+                break
+            rec = self._jobs.get(jid)
+            if rec is None:
+                self._job_order.remove(jid)
+                continue
+            with rec.lock:
+                is_terminal = rec.status in ("completed", "failed", "cancelled")
+            if is_terminal:
+                self._job_order.remove(jid)
+                del self._jobs[jid]
+
+    @staticmethod
+    def _append_log(record: _JobRecord, level: LogLevel, message: str) -> None:
+        if len(record.logs) >= MAX_LOGS_PER_JOB:
+            record.logs.pop(0)
+        record.logs.append(
+            JobLogEntry(
+                id=record._next_log_id,
+                timestamp=_utc_now(),
+                level=level,
+                message=message,
+            )
+        )
+        record._next_log_id += 1
 
     def _notify(self, record: _JobRecord, event_type: str) -> None:
         snapshot = record.to_snapshot().model_dump()
@@ -108,6 +158,16 @@ class JobManager:
         job_id = uuid4().hex[:12]
         record = _JobRecord(job_id=job_id, mode=mode)
         with self._lock:
+            active_count = sum(
+                1
+                for rec in self._jobs.values()
+                if rec.status in ("queued", "running")
+            )
+            if active_count >= self._max_concurrent_jobs:
+                raise JobCapacityError(
+                    f"Too many concurrent jobs ({active_count}/{self._max_concurrent_jobs}). Please wait for an active job to finish."
+                )
+            self._prune_old_jobs()
             self._jobs[job_id] = record
             self._job_order.append(job_id)
 
@@ -137,15 +197,7 @@ class JobManager:
                     record.stage = "cancelled"
                     record.error = str(exc)
                     record.status_message = "Cancelled"
-                    record.logs.append(
-                        JobLogEntry(
-                            id=record._next_log_id,
-                            timestamp=_utc_now(),
-                            level="warning",
-                            message="Job cancelled by user.",
-                        )
-                    )
-                    record._next_log_id += 1
+                    self._append_log(record, "warning", "Job cancelled by user.")
                     record.updated_at = _utc_now()
             except WorkflowValidationError as exc:
                 with record.lock:
@@ -153,31 +205,20 @@ class JobManager:
                     record.stage = "failed"
                     record.error = str(exc)
                     record.status_message = str(exc)
-                    record.logs.append(
-                        JobLogEntry(
-                            id=record._next_log_id,
-                            timestamp=_utc_now(),
-                            level="error",
-                            message=str(exc),
-                        )
-                    )
-                    record._next_log_id += 1
+                    self._append_log(record, "error", str(exc))
                     record.updated_at = _utc_now()
-            except Exception as exc:
+            except Exception:
+                logger.exception("Job %s failed with unexpected error", record.job_id)
                 with record.lock:
                     record.status = "failed"
                     record.stage = "failed"
-                    record.error = str(exc)
-                    record.status_message = f"Unexpected error: {exc}"
-                    record.logs.append(
-                        JobLogEntry(
-                            id=record._next_log_id,
-                            timestamp=_utc_now(),
-                            level="error",
-                            message=f"Unexpected error: {exc}",
-                        )
+                    record.error = "An unexpected internal error occurred while running the job."
+                    record.status_message = "Job failed due to an unexpected internal error."
+                    self._append_log(
+                        record,
+                        "error",
+                        "Job failed due to an unexpected internal error.",
                     )
-                    record._next_log_id += 1
                     record.updated_at = _utc_now()
             finally:
                 self._notify(record, "snapshot")
@@ -199,14 +240,7 @@ class JobManager:
 
         def on_log(level: LogLevel, message: str) -> None:
             with record.lock:
-                entry = JobLogEntry(
-                    id=record._next_log_id,
-                    timestamp=_utc_now(),
-                    level=level,
-                    message=message,
-                )
-                record._next_log_id += 1
-                record.logs.append(entry)
+                self._append_log(record, level, message)
                 record.updated_at = _utc_now()
             self._notify(record, "snapshot")
 

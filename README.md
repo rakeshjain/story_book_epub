@@ -88,9 +88,14 @@ python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
 python3 epub_verifier.py output/
 ```
 
+## Security & Hardening
+- **SSRF & Outbound Request Protection**: `scraper.py` validates outbound HTTP(S) URLs against private, loopback, link-local, multicast, and reserved IP ranges (both literal and DNS-resolved), disables automatic redirects and validates every redirect hop (`MAX_REDIRECTS = 5`), enforces response size caps (`15 MiB` HTML / `20 MiB` binary), caps `Retry-After` waits (`60s`), and restricts regex filter length (`256` chars). Batch discovery/jobs always enforce `ebanglalibrary.com` domain allowlisting.
+- **Content & Archive Sanitization**: scraped chapter HTML is stripped of active tags (`script`, `style`, `iframe`, `object`, `embed`, `svg`, etc.), inline `on*` event handlers, `srcdoc`, and unsafe URI schemes (`javascript:`, `vbscript:`, `data:`); embedded images require recognized raster magic bytes or Pillow verification; `epub_verifier.py` rejects `<!ENTITY` declarations and enforces archive entry/size limits (`10,000` entries, `50 MiB` per entry, `200 MiB` uncompressed).
+- **API, Path, & Resource Safeguards**: `server.py` sets HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`), avoids exposing absolute host paths in `/api/metrics`, returns sanitized errors, bounds request sizes and concurrent jobs (`4` concurrent, `100` stored, `2,000` log entries per job), and guards library downloads/scans against path traversal and escaping symlinks.
+
 ## Testing & Build Checks
 ```bash
-# Backend, scraper, EPUB builder/verifier, services, and FastAPI tests
+# Backend, scraper, EPUB builder/verifier, services, FastAPI, and security tests
 python3 -m unittest discover -s tests -v
 
 # Frontend TypeScript check and production bundle

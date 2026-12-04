@@ -10,6 +10,18 @@ interface DiscoveredTableProps {
   onClearAll: () => void;
 }
 
+function getSafeExternalUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return null;
+}
+
 export function DiscoveredTable({
   items,
   selectedUrls,
@@ -93,16 +105,22 @@ export function DiscoveredTable({
               <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--text-secondary)]">
                 {item.kind}
               </span>
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                aria-label={`Open ${item.title}`}
-                className="shrink-0 text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              {(() => {
+                const safeHref = getSafeExternalUrl(item.url);
+                if (!safeHref) return null;
+                return (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={`Open ${item.title}`}
+                    className="shrink-0 text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                );
+              })()}
             </label>
           );
         })}

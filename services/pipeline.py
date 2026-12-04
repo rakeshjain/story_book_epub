@@ -70,7 +70,7 @@ def build_default_index_url(index_type: str, author_slug: str = "") -> str:
         return DEFAULT_BOOKS_INDEX_URL
     slug = author_slug.strip()
     if slug:
-        return f"https://www.ebanglalibrary.com/authors/{quote(slug)}/"
+        return f"https://www.ebanglalibrary.com/authors/{quote(slug, safe='')}/"
     return DEFAULT_AUTHORS_INDEX_URL
 
 
@@ -97,7 +97,12 @@ def verification_to_model(result: VerificationResult) -> VerificationSummary:
 
 def safe_resolve_library_file(output_dir: str, relative_path: str) -> Path:
     """Resolve a relative EPUB path inside output_dir, blocking path traversal."""
-    if not relative_path or relative_path.strip() != relative_path:
+    if (
+        not relative_path
+        or relative_path.strip() != relative_path
+        or "\x00" in relative_path
+        or "\\" in relative_path
+    ):
         raise ValueError("Invalid EPUB path.")
     candidate_rel = Path(relative_path)
     if candidate_rel.is_absolute():
@@ -129,7 +134,7 @@ def scan_library(output_dir: str = DEFAULT_OUTPUT_DIR) -> List[LibraryItem]:
         try:
             stat = path.stat()
             rel = path.resolve().relative_to(root.resolve())
-        except OSError:
+        except (OSError, ValueError):
             continue
         author_dir = rel.parent.as_posix() if rel.parent != Path(".") else None
         modified_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
@@ -224,6 +229,8 @@ def discover_crawl_targets(
     start_url = req.start_url.strip()
     if not start_url:
         raise WorkflowValidationError("Please enter a start URL.")
+    if not is_allowed_url(start_url, allow_outside=req.allow_outside):
+        raise WorkflowValidationError("Start URL is not allowed.")
 
     discovered = discover_links(
         start_url=start_url,
@@ -300,12 +307,20 @@ def discover_batch_targets(
     )
     if not resolved_index_url:
         raise WorkflowValidationError("Please enter the books index URL.")
+    if not is_allowed_url(resolved_index_url, allow_outside=False):
+        raise WorkflowValidationError(
+            "Batch index URL must be a valid ebanglalibrary.com HTTP(S) URL."
+        )
 
-    book_urls = discover_books_from_index(
-        index_url=resolved_index_url,
-        max_books=req.max_books,
-        max_index_pages=req.max_index_pages,
-    )
+    book_urls = [
+        u
+        for u in discover_books_from_index(
+            index_url=resolved_index_url,
+            max_books=req.max_books,
+            max_index_pages=req.max_index_pages,
+        )
+        if is_allowed_url(u, allow_outside=False)
+    ]
     if not book_urls:
         raise WorkflowValidationError("No books discovered from the index.")
 
@@ -463,6 +478,8 @@ def run_single_epub_job(
         start_url = req.start_url.strip()
         if not start_url:
             raise WorkflowValidationError("Please enter a start URL.")
+        if not is_allowed_url(start_url, allow_outside=req.allow_outside):
+            raise WorkflowValidationError("Start URL is not allowed.")
         on_progress("discovering", 0, 1, "Discovering chapter links…")
         on_log("info", f"Discovering links from {start_url}…")
         discovery = discover_crawl_targets(
@@ -642,10 +659,22 @@ def run_batch_epub_job(
     )
     if not resolved_index_url:
         raise WorkflowValidationError("Please enter the books index URL.")
+    if not is_allowed_url(resolved_index_url, allow_outside=False):
+        raise WorkflowValidationError(
+            "Batch index URL must be a valid ebanglalibrary.com HTTP(S) URL."
+        )
 
     discovered_items: List[DiscoveredItem] = []
     if req.selected_book_urls:
-        book_urls = list(dict.fromkeys(u.strip() for u in req.selected_book_urls if u.strip()))
+        book_urls = list(
+            dict.fromkeys(
+                u.strip()
+                for u in req.selected_book_urls
+                if u.strip() and is_allowed_url(u.strip(), allow_outside=False)
+            )
+        )
+        if not book_urls:
+            raise WorkflowValidationError("No valid book URLs to process.")
         for bu in book_urls:
             title = pretty_display_name_from_url(bu)
             try:

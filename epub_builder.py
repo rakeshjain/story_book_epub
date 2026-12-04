@@ -20,7 +20,14 @@ from uuid import uuid4
 from bs4 import BeautifulSoup, Comment, Declaration, ProcessingInstruction
 from ebooklib import epub
 
-from scraper import derive_author_full, fetch_binary, is_valid_image_bytes, page_indicates_edited
+from scraper import (
+    derive_author_full,
+    fetch_binary,
+    is_allowed_url,
+    is_valid_image_bytes,
+    page_indicates_edited,
+    strip_unsafe_tags_and_attrs,
+)
 
 _WINDOWS_RESERVED_NAMES = {
     "CON",
@@ -404,6 +411,11 @@ def _detect_image_ext(img_url: str, img_data: bytes) -> str:
     return "jpg"
 
 
+def _strip_control_chars(value: Optional[str]) -> str:
+    """Remove ASCII control characters that could break XML metadata."""
+    return re.sub(r"[\x00-\x1f\x7f]", "", (value or "")).strip()
+
+
 def _clean_chapter_html(
     book: epub.EpubBook,
     content_html: str,
@@ -412,7 +424,7 @@ def _clean_chapter_html(
     cache: Dict[str, Optional[str]],
     counter: List[int],
 ) -> str:
-    """Strip comments/PIs (which crash EbookLib get_pages) and optionally embed images."""
+    """Strip comments/PIs (which crash EbookLib get_pages), unsafe HTML, and optionally embed images."""
     soup = BeautifulSoup(content_html or "", "lxml")
 
     for node in list(
@@ -424,6 +436,8 @@ def _clean_chapter_html(
     ):
         node.extract()
 
+    strip_unsafe_tags_and_attrs(soup)
+
     if embed_images:
         for img in list(soup.find_all("img")):
             src = (img.get("src") or "").strip()
@@ -432,6 +446,9 @@ def _clean_chapter_html(
                 continue
             parsed = urlparse(src)
             if parsed.scheme not in ("http", "https"):
+                continue
+            if not is_allowed_url(src, allow_outside=True):
+                img.decompose()
                 continue
 
             if src in cache:
@@ -643,7 +660,8 @@ def make_epub(
     if not items:
         raise ValueError("Cannot build an EPUB with no chapters.")
 
-    safe_book_title = (book_title or "").strip() or "eBanglaLibrary Collection"
+    safe_book_title = _strip_control_chars(book_title) or "eBanglaLibrary Collection"
+    safe_author = _strip_control_chars(author) if author else None
 
     book = epub.EpubBook()
 
@@ -651,8 +669,8 @@ def make_epub(
     book.set_title(safe_book_title)
     book.set_language("bn")
     book.set_identifier(_generate_unique_identifier())
-    if author:
-        book.add_author(author)
+    if safe_author:
+        book.add_author(safe_author)
     # Add enhanced metadata fields
     book.add_metadata("DC", "contributor", "eBanglaLibrary")
     book.add_metadata("DC", "subject", "Bengali literature")
@@ -677,7 +695,7 @@ def make_epub(
     image_counter = [0]
 
     for idx, (title, _url, content_html) in enumerate(items, start=1):
-        chap_title = (title or "").strip() or f"Chapter {idx}"
+        chap_title = _strip_control_chars(title) or f"Chapter {idx}"
 
         # Clean chapter HTML (handles image embedding too)
         body_html = _clean_chapter_html(
@@ -734,7 +752,7 @@ def make_epub(
         )
 
     # === Create Title Page ===
-    title_page_content = _build_title_page(safe_book_title, author)
+    title_page_content = _build_title_page(safe_book_title, safe_author)
     title_page = epub.EpubHtml(
         title="Title",
         file_name="title.xhtml",
@@ -771,4 +789,4 @@ def make_epub(
     except Exception as e:
         raise RuntimeError(f"EPUB generation failed: {e}") from e
 
-    return buf.getvalue(), author
+    return buf.getvalue(), safe_author

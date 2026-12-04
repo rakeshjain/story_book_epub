@@ -18,6 +18,7 @@ import io
 import json
 import os
 import posixpath
+import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -46,6 +47,10 @@ IMAGE_MEDIA_TYPES = {
     "image/webp",
     "image/svg+xml",
 }
+MAX_ZIP_ENTRIES = 10_000
+MAX_ARCHIVE_ENTRY_BYTES = 50 * 1024 * 1024  # 50 MiB
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # 200 MiB
+_XML_ENTITY_DECL_RE = re.compile(rb"<!ENTITY\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -156,6 +161,16 @@ def _parse_xml(
     issues: List[VerificationIssue],
     code: str = "INVALID_XML",
 ) -> Optional[ET.Element]:
+    if _XML_ENTITY_DECL_RE.search(data):
+        issues.append(
+            VerificationIssue(
+                severity="error",
+                code="UNSAFE_XML_ENTITY",
+                message="XML document contains disallowed <!ENTITY declaration.",
+                location=location,
+            )
+        )
+        return None
     try:
         return ET.fromstring(data)
     except ET.ParseError as exc:
@@ -548,6 +563,39 @@ def verify_epub_bytes(data: bytes, source: str = "<bytes>") -> VerificationResul
         infos = zf.infolist()
         raw_names = [info.filename for info in infos]
         stats["zip_entries"] = len(raw_names)
+
+        if len(infos) > MAX_ZIP_ENTRIES:
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="ARCHIVE_TOO_LARGE",
+                    message=f"ZIP archive has too many entries ({len(infos)} > {MAX_ZIP_ENTRIES}).",
+                )
+            )
+            return VerificationResult(source=source, valid=False, issues=issues, stats=stats)
+
+        total_uncompressed = 0
+        for info in infos:
+            if info.file_size > MAX_ARCHIVE_ENTRY_BYTES:
+                issues.append(
+                    VerificationIssue(
+                        severity="error",
+                        code="ARCHIVE_TOO_LARGE",
+                        message=f"ZIP entry '{info.filename}' exceeds max size ({info.file_size} bytes).",
+                        location=info.filename,
+                    )
+                )
+                return VerificationResult(source=source, valid=False, issues=issues, stats=stats)
+            total_uncompressed += info.file_size
+        if total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="ARCHIVE_TOO_LARGE",
+                    message=f"Total uncompressed EPUB size ({total_uncompressed} bytes) exceeds limit.",
+                )
+            )
+            return VerificationResult(source=source, valid=False, issues=issues, stats=stats)
 
         # Detect duplicate ZIP entry names (e.g. duplicate cover files)
         seen_zip_names: Set[str] = set()

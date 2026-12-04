@@ -5,8 +5,10 @@ Web scraping and HTML sanitization helpers for eBanglaLibrary -> EPUB.
 from __future__ import annotations
 
 import io
+import ipaddress
 import os
 import re
+import socket
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -59,6 +61,75 @@ _IMAGE_MAGIC_PREFIXES = (
     b"GIF89a",
 )
 
+MAX_HTML_BYTES = 15 * 1024 * 1024  # 15 MiB
+MAX_BINARY_BYTES = 20 * 1024 * 1024  # 20 MiB
+MAX_REDIRECTS = 5
+MAX_RETRY_AFTER_SECONDS = 60.0
+MAX_REGEX_LENGTH = 256
+
+_BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
+_BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".arpa")
+
+
+def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True only for globally routable unicast IP addresses."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        ip_obj.is_global
+        and not ip_obj.is_private
+        and not ip_obj.is_loopback
+        and not ip_obj.is_link_local
+        and not ip_obj.is_multicast
+        and not ip_obj.is_reserved
+        and not ip_obj.is_unspecified
+    )
+
+
+def validate_outbound_url(url: str, *, resolve_dns: bool = True) -> str:
+    """Validate an outbound HTTP(S) URL against SSRF targets and unsafe schemes."""
+    cleaned = (url or "").strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Unsupported or invalid URL: {url!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URLs with embedded credentials are not permitted.")
+
+    host = parsed.hostname.rstrip(".").lower()
+    if not host or host in _BLOCKED_HOSTNAMES or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        raise ValueError(f"Blocked internal hostname: {host!r}")
+
+    try:
+        ip_literal = ipaddress.ip_address(host)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if not _is_public_ip(ip_literal):
+            raise ValueError(f"Blocked non-public IP address: {host}")
+        return cleaned
+
+    if resolve_dns:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ValueError(f"DNS resolution failed for {host}: {exc}") from exc
+        if not infos:
+            raise ValueError(f"No DNS addresses resolved for {host}")
+        for info in infos:
+            addr = info[4][0].split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr)
+            except ValueError as exc:
+                raise ValueError(f"Invalid resolved IP {addr!r} for {host}") from exc
+            if not _is_public_ip(resolved_ip):
+                raise ValueError(
+                    f"Blocked URL resolving to non-public IP ({addr}) for host {host}"
+                )
+
+    return cleaned
+
 
 def get_http_session() -> requests.Session:
     """Return a shared requests.Session configured with browser headers."""
@@ -74,7 +145,7 @@ def _parse_retry_after(val: Optional[str]) -> float:
     if not val:
         return 0.0
     try:
-        return max(0.0, float(val.strip()))
+        return min(MAX_RETRY_AFTER_SECONDS, max(0.0, float(val.strip())))
     except Exception:
         pass
     try:
@@ -82,9 +153,64 @@ def _parse_retry_after(val: Optional[str]) -> float:
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         now = datetime.now(timezone.utc)
-        return max(0.0, (dt - now).total_seconds())
+        return min(MAX_RETRY_AFTER_SECONDS, max(0.0, (dt - now).total_seconds()))
     except Exception:
         return 0.0
+
+
+def _read_bounded_response(resp: requests.Response, max_bytes: int) -> bytes:
+    """Read response body up to max_bytes to prevent memory exhaustion."""
+    content_len = resp.headers.get("Content-Length")
+    if content_len:
+        try:
+            if int(content_len) > max_bytes:
+                raise ValueError(f"Response exceeds maximum allowed size ({max_bytes} bytes).")
+        except ValueError as exc:
+            if "exceeds maximum" in str(exc):
+                raise
+
+    chunks: List[bytes] = []
+    total = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"Response exceeds maximum allowed size ({max_bytes} bytes).")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _get_with_safe_redirects(
+    sess: requests.Session,
+    url: str,
+    timeout: int,
+    max_bytes: int,
+) -> Tuple[requests.Response, bytes]:
+    """Perform GET while validating the initial URL and every redirect hop against SSRF."""
+    current_url = validate_outbound_url(url, resolve_dns=True)
+    for _ in range(MAX_REDIRECTS + 1):
+        resp = sess.get(
+            current_url,
+            timeout=timeout,
+            allow_redirects=False,
+            stream=True,
+        )
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("Location")
+            resp.close()
+            if not location:
+                raise ValueError("Redirect response missing Location header.")
+            next_url = urljoin(current_url, location.strip())
+            current_url = validate_outbound_url(next_url, resolve_dns=True)
+            continue
+        try:
+            body = _read_bounded_response(resp, max_bytes=max_bytes)
+        except Exception:
+            resp.close()
+            raise
+        return resp, body
+    raise ValueError(f"Too many redirects while fetching {url}")
 
 
 def _http_get_with_retry(
@@ -92,8 +218,9 @@ def _http_get_with_retry(
     timeout: int = 30,
     max_retries: int = 3,
     session: Optional[requests.Session] = None,
-) -> requests.Response:
-    """Perform GET with retry/exponential backoff on 429, 5xx, and RequestException."""
+    max_bytes: int = MAX_HTML_BYTES,
+) -> Tuple[requests.Response, bytes]:
+    """Perform GET with SSRF protection, size limits, and retry/backoff on 429/5xx."""
     sess = session or get_http_session()
     attempt = 0
     backoff = 1.0
@@ -101,7 +228,9 @@ def _http_get_with_retry(
 
     while attempt <= max_retries:
         try:
-            resp = sess.get(url, timeout=timeout)
+            resp, body = _get_with_safe_redirects(
+                sess, url, timeout=timeout, max_bytes=max_bytes
+            )
             if resp.status_code == 429:
                 retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
                 wait_s = retry_after if retry_after > 0 else min(60.0, backoff)
@@ -115,7 +244,7 @@ def _http_get_with_retry(
                 backoff *= 2
                 continue
             resp.raise_for_status()
-            return resp
+            return resp, body
         except requests.RequestException as exc:
             last_exc = exc
             if attempt >= max_retries:
@@ -131,20 +260,29 @@ def _http_get_with_retry(
 
 def fetch_html(url: str, session: Optional[requests.Session] = None) -> str:
     """Download a URL and return decoded HTML text preserving Bengali characters."""
-    resp = _http_get_with_retry(url, timeout=30, session=session)
-    resp.encoding = resp.apparent_encoding or resp.encoding or "utf-8"
-    return resp.text
+    resp, body = _http_get_with_retry(
+        url, timeout=30, session=session, max_bytes=MAX_HTML_BYTES
+    )
+    encoding = resp.encoding
+    if not encoding or encoding.lower() == "iso-8859-1":
+        encoding = resp.apparent_encoding or "utf-8"
+    try:
+        return body.decode(encoding, errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
 
 
 def fetch_binary(url: str, session: Optional[requests.Session] = None) -> Tuple[bytes, str]:
     """Download a binary asset and return (bytes, content_type)."""
-    resp = _http_get_with_retry(url, timeout=30, session=session)
+    resp, body = _http_get_with_retry(
+        url, timeout=30, session=session, max_bytes=MAX_BINARY_BYTES
+    )
     content_type = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-    return resp.content, content_type
+    return body, content_type
 
 
 def is_valid_image_bytes(data: bytes, content_type: str = "") -> bool:
-    """Validate basic image headers (or Pillow decoding when available)."""
+    """Validate basic raster image headers (or Pillow decoding when available)."""
     if not data:
         return False
     if data.startswith(_IMAGE_MAGIC_PREFIXES):
@@ -158,7 +296,7 @@ def is_valid_image_bytes(data: bytes, content_type: str = "") -> bool:
             return True
         except Exception:
             return False
-    return content_type.startswith("image/")
+    return False
 
 
 def _normalize_cover_bytes(img_url: str, img_data: bytes) -> Tuple[str, bytes]:
@@ -309,8 +447,64 @@ _ARCHIVE_INDEX_PATH_RE = re.compile(
 )
 
 
+_UNSAFE_TAGS = [
+    "script",
+    "style",
+    "noscript",
+    "form",
+    "iframe",
+    "object",
+    "embed",
+    "applet",
+    "base",
+    "meta",
+    "link",
+    "svg",
+    "header",
+    "footer",
+    "nav",
+    "aside",
+]
+_URI_ATTRS = ("href", "src", "xlink:href", "action", "formaction")
+_ALLOWED_LINK_SCHEMES = {"", "http", "https", "mailto", "tel"}
+
+
+def _is_safe_html_uri(raw_uri: str, *, allow_mailto: bool = False) -> bool:
+    """Return True if a URI inside scraped HTML uses a safe scheme."""
+    val = (raw_uri or "").strip()
+    if not val or val.startswith("#"):
+        return True
+    # Strip ASCII control/whitespace characters before scheme parsing (blocks 'java\nscript:')
+    normalized = re.sub(r"[\x00-\x20]+", "", val)
+    parsed = urlparse(normalized)
+    scheme = (parsed.scheme or "").lower()
+    if allow_mailto:
+        return scheme in _ALLOWED_LINK_SCHEMES
+    return scheme in {"", "http", "https"}
+
+
+def strip_unsafe_tags_and_attrs(soup: BeautifulSoup) -> None:
+    """Remove active/dangerous HTML tags, inline event handlers, and unsafe URI schemes."""
+    for tag in soup.find_all(_UNSAFE_TAGS):
+        tag.decompose()
+
+    for el in soup.find_all(True):
+        for attr in list(el.attrs.keys()):
+            low_attr = attr.lower()
+            if low_attr.startswith("on") or low_attr == "srcdoc":
+                del el.attrs[attr]
+                continue
+            if low_attr in _URI_ATTRS:
+                val = el.attrs.get(attr)
+                if isinstance(val, list):
+                    val = " ".join(str(x) for x in val)
+                allow_mailto = el.name == "a" and low_attr == "href"
+                if not _is_safe_html_uri(str(val or ""), allow_mailto=allow_mailto):
+                    del el.attrs[attr]
+
+
 def sanitize_article_html(html_fragment: str) -> str:
-    """Remove boilerplate, HTML comments, LearnDash UI widgets, and broken images."""
+    """Remove boilerplate, HTML comments, LearnDash UI widgets, active content, and broken images."""
     soup = BeautifulSoup(html_fragment or "", "lxml")
 
     # 0) Strip HTML comments / processing instructions (prevents lxml HtmlComment NoneType bugs in EbookLib)
@@ -323,11 +517,8 @@ def sanitize_article_html(html_fragment: str) -> str:
     ):
         node.extract()
 
-    # 1) Remove obvious non-content tags
-    for tag in soup.find_all(
-        ["script", "style", "noscript", "form", "iframe", "header", "footer", "nav", "aside"]
-    ):
-        tag.decompose()
+    # 1) Remove obvious non-content / active tags, inline event handlers, and unsafe URIs
+    strip_unsafe_tags_and_attrs(soup)
 
     # 2) Remove LearnDash course navigation / status widgets, comment threads, and boilerplate classes
     to_remove = []
@@ -382,7 +573,7 @@ def sanitize_article_html(html_fragment: str) -> str:
                     continue
             el.decompose()
 
-    # 6) Promote lazy-loaded images to `src`, or drop unusable empty <img> tags
+    # 6) Promote lazy-loaded images to `src`, or drop unusable/unsafe <img> tags
     for img in list(soup.find_all("img")):
         src = (img.get("src") or "").strip()
         lazy_src = (
@@ -392,9 +583,12 @@ def sanitize_article_html(html_fragment: str) -> str:
             or ""
         ).strip()
         if (not src or src.startswith("data:image/")) and lazy_src:
-            img["src"] = lazy_src
-            src = lazy_src
-        if not src:
+            if _is_safe_html_uri(lazy_src):
+                img["src"] = lazy_src
+                src = lazy_src
+            else:
+                src = ""
+        if not src or not _is_safe_html_uri(src):
             img.decompose()
 
     body = soup.body
@@ -561,13 +755,15 @@ def is_allowed_url(
     allowed_domain: str = "ebanglalibrary.com",
     allow_outside: bool = False,
 ) -> bool:
-    """Validate URL scheme and check host against allowed_domain."""
-    parsed = urlparse((url or "").strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    """Validate URL scheme, block internal/SSRF hosts, and check allowed_domain."""
+    try:
+        cleaned = validate_outbound_url(url, resolve_dns=False)
+    except ValueError:
         return False
     if allow_outside:
         return True
-    host = parsed.hostname.lower()
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
     dom = allowed_domain.lower().lstrip(".")
     return host == dom or host.endswith("." + dom)
 
@@ -666,6 +862,10 @@ def page_indicates_edited(html: str) -> bool:
 def _compile_optional_regex(pattern: str, label: str) -> Optional[re.Pattern]:
     if not pattern:
         return None
+    if len(pattern) > MAX_REGEX_LENGTH:
+        raise ValueError(
+            f"{label.capitalize()} regex exceeds maximum length ({MAX_REGEX_LENGTH} characters)."
+        )
     try:
         return re.compile(pattern)
     except re.error as exc:

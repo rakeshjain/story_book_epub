@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from epub_verifier import verify_epub_file
 from services.cache import html_cache
-from services.job_manager import JobManager
+from services.job_manager import JobCapacityError, JobManager
 from services.models import (
     BatchDiscoveryRequest,
     BatchJobRequest,
@@ -33,6 +33,24 @@ from services.pipeline import (
 )
 
 FRONTEND_DIST_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
+logger = logging.getLogger(__name__)
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "geolocation=(), microphone=(), camera=()",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    ),
+}
 
 
 def _error_response(
@@ -59,9 +77,22 @@ def create_app(
             "http://127.0.0.1:5173",
         ],
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for header, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(header, value)
+        return response
+
+    @app.exception_handler(JobCapacityError)
+    async def handle_job_capacity(
+        _request: Request, exc: JobCapacityError
+    ) -> JSONResponse:
+        return _error_response(429, "TOO_MANY_JOBS", str(exc))
 
     @app.exception_handler(WorkflowValidationError)
     async def handle_workflow_validation(
@@ -90,6 +121,13 @@ def create_app(
     ) -> JSONResponse:
         return _error_response(exc.status_code, "HTTP_ERROR", str(exc.detail))
 
+    @app.exception_handler(Exception)
+    async def handle_unexpected_exception(
+        _request: Request, _exc: Exception
+    ) -> JSONResponse:
+        logger.exception("Unhandled exception while processing request")
+        return _error_response(500, "INTERNAL_ERROR", "An internal error occurred.")
+
     @app.get("/api/health")
     def health() -> Dict[str, str]:
         return {"status": "ok"}
@@ -103,7 +141,7 @@ def create_app(
             "library_count": len(library),
             "valid_count": valid_count,
             "invalid_count": len(library) - valid_count,
-            "output_dir": os.path.abspath(output_dir),
+            "output_dir": Path(output_dir).name or "output",
             "cache": html_cache.stats(),
             "latest_job": latest_job.model_dump() if latest_job else None,
         }

@@ -202,7 +202,7 @@ def main() -> None:
                 )
                 if author_slug.strip():
                     default_index_url = (
-                        f"https://www.ebanglalibrary.com/authors/{quote(author_slug.strip())}/"
+                        f"https://www.ebanglalibrary.com/authors/{quote(author_slug.strip(), safe='')}/"
                     )
                 else:
                     default_index_url = "https://www.ebanglalibrary.com/authors/"
@@ -273,6 +273,9 @@ def main() -> None:
         elif mode == "Crawl from URL":
             if not start_url:
                 st.warning("Please enter a start URL.")
+                st.stop()
+            if not is_allowed_url(start_url, allow_outside=allow_outside):
+                st.error("Start URL is not allowed.")
                 st.stop()
             with st.spinner("Discovering chapter links…"):
                 try:
@@ -439,6 +442,9 @@ def main() -> None:
     ):
         if not index_url:
             st.warning("Please enter the books index URL.")
+            st.stop()
+        if not is_allowed_url(index_url, allow_outside=False):
+            st.error("Batch index URL must be a valid ebanglalibrary.com HTTP(S) URL.")
             st.stop()
 
         with st.spinner("Discovering books from index…"):

@@ -30,11 +30,11 @@ class VerificationSettings(BaseModel):
 class CrawlDiscoveryRequest(BaseModel):
     """Parameters for previewing discovered chapters from a TOC/start URL."""
 
-    start_url: str = Field(..., min_length=1)
+    start_url: str = Field(..., min_length=1, max_length=2048)
     max_depth: int = Field(1, ge=0, le=3)
     max_pages: int = Field(100, ge=5, le=300)
-    include_pattern: str = ""
-    exclude_pattern: str = ""
+    include_pattern: str = Field("", max_length=256)
+    exclude_pattern: str = Field("", max_length=256)
     allow_outside: bool = False
 
 
@@ -42,8 +42,8 @@ class BatchDiscoveryRequest(BaseModel):
     """Parameters for previewing books from a Books or Authors index."""
 
     index_type: IndexType = "books"
-    author_slug: str = ""
-    index_url: str = ""
+    author_slug: str = Field("", max_length=200)
+    index_url: str = Field("", max_length=2048)
     max_index_pages: int = Field(10, ge=1, le=50)
     max_books: int = Field(5, ge=1, le=1000)
     resolve_titles: bool = True
@@ -53,13 +53,13 @@ class SingleJobRequest(BaseModel):
     """Configuration for a Single EPUB generation job (Manual URLs or Crawl)."""
 
     mode: Literal["manual", "crawl"]
-    urls: List[str] = Field(default_factory=list)
-    selected_urls: Optional[List[str]] = None
-    start_url: str = ""
+    urls: List[str] = Field(default_factory=list, max_length=500)
+    selected_urls: Optional[List[str]] = Field(default=None, max_length=500)
+    start_url: str = Field("", max_length=2048)
     max_depth: int = Field(1, ge=0, le=3)
     max_pages: int = Field(100, ge=5, le=300)
-    include_pattern: str = ""
-    exclude_pattern: str = ""
+    include_pattern: str = Field("", max_length=256)
+    exclude_pattern: str = Field("", max_length=256)
     throttle_min: float = Field(0.0, ge=0.0, le=10.0)
     allow_outside: bool = False
     debug: bool = False
@@ -71,9 +71,9 @@ class BatchJobRequest(BaseModel):
     """Configuration for a Batch EPUB generation job from an index."""
 
     index_type: IndexType = "books"
-    author_slug: str = ""
-    index_url: str = ""
-    selected_book_urls: Optional[List[str]] = None
+    author_slug: str = Field("", max_length=200)
+    index_url: str = Field("", max_length=2048)
+    selected_book_urls: Optional[List[str]] = Field(default=None, max_length=1000)
     max_index_pages: int = Field(10, ge=1, le=50)
     max_books: int = Field(5, ge=1, le=1000)
     per_book_cap: int = Field(100, ge=1, le=500)
