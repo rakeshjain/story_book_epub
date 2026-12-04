@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-canvas: #f7f5f0;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1ede5;
+    --border-default: #e2dcd1;
+    --border-strong: #c9c0b1;
+    --text-primary: #181715;
+    --text-secondary: #5c564d;
+    --text-muted: #847d72;
+    --accent-primary: #0f5e53;
+    --accent-primary-hover: #0b4a41;
+    --accent-soft: #e6f2ef;
+  }
+
+  .dark {
+    --bg-canvas: #111315;
+    --bg-surface: #181b1f;
+    --bg-subtle: #20242a;
+    --border-default: #2b3038;
+    --border-strong: #3d4450;
+    --text-primary: #f2efe9;
+    --text-secondary: #b1aba0;
+    --text-muted: #7d786f;
+    --accent-primary: #1f8a78;
+    --accent-primary-hover: #28a38f;
+    --accent-soft: #142c28;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Inter", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+}

@@ -1,136 +1,105 @@
-# eBanglaLibrary → EPUB (All)
+# eBanglaLibrary → EPUB
 
-Pack Bengali articles/books from `ebanglalibrary.com` into EPUB files for offline reading. Supports single-EPUB packing and batch generation of one EPUB per book from Books or Authors indexes.
+Pack Bengali articles and books from `ebanglalibrary.com` into verified EPUB 3 archives for offline reading. Supports single-EPUB packing (Manual URLs or TOC crawling) and batch generation of one EPUB per book from Books or Authors indexes.
 
 ## Features
-- Manual URLs: paste one or more article/chapter URLs and pack into a single EPUB
-- Crawl from URL: discover chapters from a TOC/start URL and pack into a single EPUB
-- Batch from Books/Authors index: discover books from `https://www.ebanglalibrary.com/books/` or `https://www.ebanglalibrary.com/authors/` and generate individual EPUBs per book
-- Optional Author slug to target a specific author under `/authors/<slug>/`
-- Request delay control in minutes (0–10) for polite crawling
-- Clean content extraction (readability if available, with robust fallbacks)
-- Cover image extraction: Automatically attempts to find and include a suitable cover image from title or early content sections; filters out logos, icons, and other non-content images
-- Improved naming: Chapters now display human-readable names derived from page metadata or URL patterns instead of raw URLs
-- EPUBs saved to `output/`
+- **Three Workflows**:
+  - **Manual URLs**: paste one or more article/chapter URLs and pack into a single EPUB.
+  - **Crawl from URL**: discover chapters from a TOC/start URL with depth/page caps and include/exclude regex filters, preview and select chapters, then pack into a single EPUB.
+  - **Batch from Index**: discover books from `https://www.ebanglalibrary.com/books/` or `https://www.ebanglalibrary.com/authors/` (optionally scoped by an author slug under `/authors/<slug>/`), preview books, and generate one EPUB per book.
+- **Live Progress & Cancellation**: background job execution streamed in real time over Server-Sent Events (SSE) with interruptible throttling (`0–10` min) and instant cancellation.
+- **EPUB 3 Verification & Library Inspector**: validates generated and existing EPUBs in `output/` (`epub_verifier.py`), blocks saving corrupt archives when enabled, and displays errors, warnings, and archive stats in an interactive inspector.
+- **Cover & Media Handling**: automatically extracts cover images (filtering logos, icons, and non-content assets) and embeds chapter images offline.
+- **Clean Bengali Extraction**: readability extraction with robust fallbacks, LearnDash wrapper/comment stripping, and Bengali-optimized EPUB 3 typography.
+- **HTML TTL Cache & Light/Dark UI**: thread-safe in-memory HTML cache (`3600s` TTL) with live hit/miss metrics and one-click clearing, plus a responsive React + Tailwind workspace.
+
+## Architecture
+- `scraper.py` — HTTP session with retries, HTML/binary fetching, cover extraction, sanitization, and link/index discovery.
+- `epub_builder.py` — EPUB 3 packaging, Bengali stylesheet, and cross-platform safe output path resolution.
+- `epub_verifier.py` — Structural, OPF, navigation, XHTML, and asset integrity verification (library + CLI).
+- `services/` — Framework-agnostic application layer (`cache.py`, `models.py`, `pipeline.py`, `job_manager.py`).
+- `server.py` — FastAPI REST + SSE server and static SPA host.
+- `frontend/` — React + TypeScript + Tailwind CSS UI (`Header`, `Sidebar`, `MetricsBar`, `SourcePanel`, `DiscoveredTable`, `ExecutionPanel`, `LibraryPanel`, `IssueModal`).
+- `app.py` — Legacy Streamlit UI kept for backward compatibility.
 
 ## Quick Start
 
-### Linux
+### Production UI (FastAPI + React/Tailwind)
 ```bash
 cd story_book_epub
 
-# Option A (simple): run with system Python
-/usr/bin/python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+# 1. Install Python dependencies
+pip install -r requirements.txt
 
-# Option B (virtualenv)
-# sudo apt install -y python3-venv && python3 -m venv .venv && source .venv/bin/activate
-# pip install -r requirements.txt
-# streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+# 2. Build frontend assets (one-time, or after UI changes)
+cd frontend && npm install && npm run build && cd ..
+
+# 3. Start the FastAPI server (serves both /api/* and the built React UI)
+python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
 ```
+Open `http://localhost:8000`.
 
-### Windows
-```powershell
-# Navigate to the project directory
-cd story_book_epub
+### Development Mode (Hot Reload)
+Run the FastAPI backend on port `8000` and the Vite dev server in `frontend/`:
+```bash
+# Terminal 1
+python3 -m uvicorn server:app --reload --port 8000
 
-# Option A: run with system Python
-python -m streamlit run app.py --server.port=8501
-
-# Option B: using virtual environment
-# python -m venv .venv
-# .venv\Scripts\activate
-# pip install -r requirements.txt
-# streamlit run app.py --server.port=8501
+# Terminal 2
+npm --prefix frontend run dev
 ```
+Open `http://localhost:5173` (`/api/*` requests proxy automatically to `http://127.0.0.1:8000`).
 
-Open http://localhost:8501
+### Legacy Streamlit UI
+```bash
+python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+```
 
 ## Using the App
 
-### Cover Image Settings
-The app can automatically search for and include a cover image:
+### Sidebar Settings
+- **Workflow Mode**: switch between **Manual URLs**, **Crawl from URL**, and **Batch from Index**.
+- **Cover & Media**: toggle automatic cover extraction and offline chapter image embedding.
+- **Verification & Output**:
+  - *Verify generated EPUBs before saving*
+  - *Skip saving corrupt EPUBs* (enabled when verification is active)
+  - *Overwrite existing EPUBs* (by default, valid existing EPUBs are reused without re-scraping)
+  - *Verify existing EPUBs in output/* button to audit the entire output library
+- **Advanced**:
+  - *Allow non-ebanglalibrary.com URLs*
+  - *Show debug logs (empty wrappers)*
 
-- Extract cover images: Enable/disable automatic cover image detection (checkbox)
+### Crawl & Batch Previews
+- In **Crawl from URL** or **Batch from Index**, click **Preview Links** / **Preview Books** to inspect discovered targets in a searchable table and check/uncheck individual items before running **Pack EPUB** or **Batch Generate EPUBs**.
+- In **Batch from Index**, choosing **Authors index** lets you enter an optional **Author slug** (e.g., `rabindranath-tagore`) that auto-updates the Index URL unless manually customized; click **Override default limits** to adjust max index pages (`1–50`), max books (`1–1000`), and max chapters per book (`1–500`).
 
-How it works:
-1. Tries any preloaded image hinted by the page (for example, a link with rel="preload" that provides an image srcset) and downloads the first valid image.
-2. If none are found, falls back to images within the first few paragraphs of the page.
-3. Skips obvious non-cover assets such as logos, favicons, sprites, social icons, and buttons.
-4. Slightly prefers images hosted on cdn.ebanglalibrary.com.
+### Output & Library Inspector
+- Generated archives are saved under `output/<author>/<title>.epub` (or `output/<title>.epub` when no author is resolved), preserving Bengali Unicode titles.
+- Use the **Output Library & Verification Inspector** panel to filter (`All` / `Valid` / `Invalid`), search by book or author folder, inspect per-file verification issues, or download EPUBs directly.
 
-Note: There is currently no manual URL override or image quality selector in the UI.
-
-### Manual URLs
-- Sidebar → Mode: "Manual URLs"
-- Paste article links (one per line)
-- Chapter names will be automatically resolved using article titles or URL-derived display names
-- Click "Pack EPUB"
-
-### Crawl from URL
-- Sidebar → Mode: "Crawl from URL"
-- Enter a start/TOC URL (on ebanglalibrary.com)
-- Discovered chapters show friendly names from table of contents or URL patterns
-- Set "Crawl depth" (0 = just page links, 1–3 = follow discovered pages)
-- Set "Max pages" to cap crawling
-- Optional regex filters (Include/Exclude)
-- Click "Pack EPUB"
-
-### Batch from Books/Authors index (one EPUB per book)
-- Sidebar → Mode: "Batch from Books Index"
-- Index type: choose "Books index" or "Authors index"
-- Books list shows resolved titles instead of raw URLs
-- If Authors index: optionally enter an author slug (e.g., `rabindranath-tagore`) to crawl only `/authors/<slug>/`
-- Index URL: auto-filled based on your choice, but editable
-- Set limits: "Max index pages", "Max books", "Max chapters per book"
-- Set "Request delay (minutes)" = 0–10
-- Click "Batch Generate EPUBs". Each discovered book is saved as a separate EPUB under `output/`.
-
-Tips:
-- Leave "Allow non-ebanglalibrary.com URLs" unchecked to keep only site links
-- Increase limits gradually to avoid fetching too many pages
-
-## Output
-- Single-EPUB modes: saves one file to `output/<title>.epub` and offers a download button
-- Batch mode: saves multiple files to `output/<book-title>.epub` (Bengali titles preserved)
-- The output directory is automatically created relative to the script location, ensuring cross-platform compatibility between Windows and Linux
-
-## Installation Notes
-- If `readability-lxml` cannot be installed, the app still works using the built-in fallback extractor. You can install later:
+## API & Verification CLI
+- **REST & SSE Endpoints** (`server.py`):
+  - `GET /api/health`, `GET /api/metrics`, `POST /api/cache/clear`
+  - `POST /api/discover/crawl`, `POST /api/discover/batch`
+  - `POST /api/jobs/single`, `POST /api/jobs/batch`, `GET /api/jobs/latest`, `GET /api/jobs/{job_id}`, `POST /api/jobs/{job_id}/cancel`, `GET /api/jobs/{job_id}/events`
+  - `GET /api/library`, `POST /api/library/verify`, `GET /api/library/download?path=...`
+- **Verify EPUBs from CLI**:
 ```bash
-python3 -m pip install --user --break-system-packages readability-lxml
-```
-- If you see `ModuleNotFoundError: ebooklib` in a venv, either:
-```bash
-pip install ebooklib
-```
-  or on Debian/Ubuntu use the system package:
-```bash
-sudo apt install -y python3-ebooklib
-/usr/bin/python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+python3 epub_verifier.py output/
 ```
 
-## Cross-Platform Compatibility
-This application is designed to work seamlessly on both Windows and Linux operating systems:
+## Testing & Build Checks
+```bash
+# Backend, scraper, EPUB builder/verifier, services, and FastAPI tests
+python3 -m unittest discover -s tests -v
 
-- **Path handling**: All file paths are created using `os.path` functions to ensure proper directory separators (backslashes on Windows, forward slashes on Linux)
-- **Output directory**: The output folder is automatically created relative to the script location, not the current working directory
-- **Character encoding**: The application properly handles Bengali Unicode characters in filenames and content
+# Frontend TypeScript check and production bundle
+cd frontend && npm run build
+```
 
-## Troubleshooting
-- No books/links discovered: adjust limits, increase depth (for Crawl), or try different index pages
-- Poor content extraction: enable readability or try a different start page
-- Slug issues: author slugs should match the site's URL, e.g., `https://www.ebanglalibrary.com/authors/rabindranath-tagore/`
-- Install errors: use a virtualenv or `--user --break-system-packages`
-- **Windows-specific**: If you encounter issues with Bengali characters in filenames, ensure your system locale supports Unicode characters
-
-### Cover Image Issues
-- Wrong image selected: Disable "Extract cover images" to omit a cover, or try a different start page.
-- No cover found: The page may not contain a suitable image; consider adding a cover later with external tools.
-- File size concerns: Covers are downloaded as-is; large source images will produce larger EPUB files.
-
-## Debug Mode
-
-To enable debug logging in the app, set `DEBUG = True` in `app.py`. This will show additional info messages during EPUB creation and processing.
+## Installation & Compatibility Notes
+- **Optional `readability-lxml`**: if unavailable, `scraper.py` falls back to its built-in content extractor.
+- **Cross-platform paths & encoding**: paths are handled via `os.path` / `pathlib` relative to the project root, with Windows reserved-name sanitization and full Bengali Unicode filename support.
 
 ## Disclaimer
 Use only for copyright-free content. Respect the site’s terms and applicable laws.
