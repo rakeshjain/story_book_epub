@@ -775,17 +775,18 @@ def make_epub(
     )
 
     # Add guide entries for EPUB 3 landmark navigation
-    first_chapter_href = f"chap_{1:03d}.xhtml"
-    book.guide.append(
-        {"type": "bodymatter", "href": first_chapter_href, "title": "Body Matter"}
-    )
-    book.guide.append(
-        {
-            "type": "page-list",
-            "href": first_chapter_href,
-            "title": "Page List",
-        }
-    )
+    if chapters:
+        first_chapter_href = chapters[0].file_name
+        book.guide.append(
+            {"type": "bodymatter", "href": first_chapter_href, "title": "Body Matter"}
+        )
+        book.guide.append(
+            {
+                "type": "page-list",
+                "href": first_chapter_href,
+                "title": "Page List",
+            }
+        )
 
     # === Set Table of Contents ===
     book.toc = enhanced_toc

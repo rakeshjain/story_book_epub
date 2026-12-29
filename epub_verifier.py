@@ -985,8 +985,9 @@ def verify_epub_bytes(data: bytes, source: str = "<bytes>") -> VerificationResul
             )
 
         # ARIA role checks on chapter content documents only.
-        # Chapter documents carry <article epub:type="bodymatter chapter">;
-        # cover/title/nav pages are exempt.
+        # Chapter documents carry epub:type containing "bodymatter" or
+        # "chapter"; cover/title/nav pages use "cover"/"frontmatter"/"toc"/
+        # "landmarks" and are exempt.
         chapter_items = []
         for resolved, media_type, _props in manifest_by_id.values():
             if media_type not in XHTML_MEDIA_TYPES:
@@ -996,13 +997,11 @@ def verify_epub_bytes(data: bytes, source: str = "<bytes>") -> VerificationResul
             root = _parse_xml(zf.read(resolved), resolved, issues, code="INVALID_XHTML_ARIA_SCOPE")
             if root is None:
                 continue
-            # Only treat XHTML documents that contain an <article epub:type=...chapter>
-            # as chapter documents. Cover/title/nav pages are exempt.
-            for article in root.iter():
-                if _local_name(article.tag) != "article":
-                    continue
-                epub_type = article.attrib.get(f"{{{EPUB_NS}}}type", "")
-                if "chapter" in epub_type.split():
+            for el in root.iter():
+                if _local_name(el.tag) == "a":
+                    continue  # landmark nav links carry bodymatter/page-list types
+                epub_type = el.attrib.get(f"{{{EPUB_NS}}}type", "")
+                if "bodymatter" in epub_type.split() or "chapter" in epub_type.split():
                     chapter_items.append(resolved)
                     break
 
