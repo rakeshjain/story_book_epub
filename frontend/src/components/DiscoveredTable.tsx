@@ -43,7 +43,7 @@ export function DiscoveredTable({
   if (items.length === 0) return null;
 
   return (
-    <div className="mt-4 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)]/40">
+    <div className="mt-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)]/40">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-3 py-2">
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           Discovered ({selectedUrls.size}/{items.length} selected)
@@ -78,7 +78,7 @@ export function DiscoveredTable({
       </div>
 
       <div className="max-h-60 overflow-y-auto divide-y divide-[var(--border-default)]">
-        {filtered.map((item, idx) => {
+        {filtered.map((item) => {
           const checked = selectedUrls.has(item.url);
           return (
             <label
@@ -91,9 +91,6 @@ export function DiscoveredTable({
                 onChange={() => onToggleUrl(item.url)}
                 className="h-3.5 w-3.5 shrink-0 rounded border-[var(--border-strong)] accent-[var(--accent-primary)]"
               />
-              <span className="w-6 shrink-0 font-mono text-[var(--text-muted)]">
-                {idx + 1}.
-              </span>
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium text-[var(--text-primary)]">
                   {item.title}
@@ -102,7 +99,7 @@ export function DiscoveredTable({
                   {item.url}
                 </div>
               </div>
-              <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-[var(--text-secondary)]">
+              <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] uppercase tracking-wider">
                 {item.kind}
               </span>
               {(() => {

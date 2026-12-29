@@ -33,12 +33,12 @@ export function IssueModal({ title, verification, onClose }: IssueModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[85vh] w-full max-w-2xl overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xl flex flex-col"
+        className="max-h-[85vh] w-full max-w-2xl overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xl flex flex-col"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-default)] px-4 py-3">
           <div className="min-w-0">
-            <h2 id="issue-modal-title" className="truncate text-sm font-semibold text-[var(--text-primary)]">
-              Verification Report · {title}
+            <h2 id="issue-modal-title" className="truncate font-serif text-sm font-semibold text-[var(--text-primary)]">
+              Verification report · {title}
             </h2>
             <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
               {verification.summary}
@@ -69,7 +69,7 @@ export function IssueModal({ title, verification, onClose }: IssueModalProps) {
               ) : (
                 <XCircle className="h-3.5 w-3.5" />
               )}
-              {verification.valid ? "VALID" : "INVALID"}
+              {verification.valid ? "Valid" : "Invalid"}
             </span>
             <span className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[var(--text-secondary)]">
               {verification.error_count} error(s) · {verification.warning_count} warning(s)

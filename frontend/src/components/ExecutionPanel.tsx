@@ -55,14 +55,14 @@ export function ExecutionPanel({
     return (
       <section
         aria-labelledby="exec-heading"
-        className="flex flex-col justify-center rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center"
+        className="flex flex-col justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center"
       >
         <Terminal className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
-        <h2 id="exec-heading" className="mt-3 text-sm font-semibold text-[var(--text-primary)]">
-          2. Execution &amp; Live Progress
+        <h2 id="exec-heading" className="mt-3 font-serif text-sm font-semibold text-[var(--text-primary)]">
+          Execution &amp; live log
         </h2>
         <p className="mt-1 text-xs text-[var(--text-muted)]">
-          Configure your source on the left and start a Single or Batch EPUB job to stream live chapter progress, verification reports, and downloads here.
+          Configure your source and start a job to stream chapter progress, verification reports, and downloads here.
         </p>
       </section>
     );
@@ -74,12 +74,12 @@ export function ExecutionPanel({
   return (
     <section
       aria-labelledby="exec-heading"
-      className="flex flex-col rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
+      className="flex flex-col rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-3">
         <div className="flex items-center gap-2">
-          <h2 id="exec-heading" className="text-sm font-semibold text-[var(--text-primary)]">
-            2. Execution &amp; Live Log
+          <h2 id="exec-heading" className="font-serif text-sm font-semibold text-[var(--text-primary)]">
+            Execution &amp; live log
           </h2>
           <span
             className={`rounded px-2 py-0.5 text-[11px] font-semibold uppercase ${
@@ -160,7 +160,7 @@ export function ExecutionPanel({
       {job.result && job.result.artifacts.length > 0 && (
         <div className="mt-4 space-y-2 border-t border-[var(--border-default)] pt-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Generated Artifacts ({job.result.artifacts.length})
+            Generated artifacts
           </h3>
           <div className="space-y-2">
             {job.result.artifacts.map((artifact) => (
@@ -169,7 +169,7 @@ export function ExecutionPanel({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)]/40 px-3 py-2"
               >
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-[var(--text-primary)]">
+                  <div className="truncate font-medium text-[var(--text-primary)]">
                     {artifact.title}
                   </div>
                   <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">

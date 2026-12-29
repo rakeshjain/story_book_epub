@@ -4,31 +4,32 @@
 
 @layer base {
   :root {
-    --bg-canvas: #f7f5f0;
+    /* Book vernacular palette — paper, ink, cloth, vermilion */
+    --bg-canvas: #f6f2ea;      /* aged book paper */
     --bg-surface: #ffffff;
-    --bg-subtle: #f1ede5;
-    --border-default: #e2dcd1;
-    --border-strong: #c9c0b1;
-    --text-primary: #181715;
-    --text-secondary: #5c564d;
-    --text-muted: #847d72;
-    --accent-primary: #0f5e53;
-    --accent-primary-hover: #0b4a41;
-    --accent-soft: #e6f2ef;
+    --bg-subtle: #efe8da;      /* warm rule background */
+    --border-default: #d9d0c2; /* soft rule */
+    --border-strong: #b8a994;  /* stronger rule */
+    --text-primary: #1a1410;   /* deep ink, not pure black */
+    --text-secondary: #5c4f44; /* muted ink */
+    --text-muted: #6b5f52;     /* cloth */
+    --accent-primary: #b5452e; /* vermilion — Bengali book cloth */
+    --accent-primary-hover: #8f3623;
+    --accent-soft: #f4e3dc;    /* tinted vermilion for active states */
   }
 
   .dark {
-    --bg-canvas: #111315;
-    --bg-surface: #181b1f;
-    --bg-subtle: #20242a;
-    --border-default: #2b3038;
-    --border-strong: #3d4450;
-    --text-primary: #f2efe9;
-    --text-secondary: #b1aba0;
-    --text-muted: #7d786f;
-    --accent-primary: #1f8a78;
-    --accent-primary-hover: #28a38f;
-    --accent-soft: #142c28;
+    --bg-canvas: #14110f;
+    --bg-surface: #1c1815;
+    --bg-subtle: #241f1c;
+    --border-default: #3a332d;
+    --border-strong: #52473d;
+    --text-primary: #efe8da;
+    --text-secondary: #b8a994;
+    --text-muted: #8a7d6e;
+    --accent-primary: #cf6a55;
+    --accent-primary-hover: #e39279;
+    --accent-soft: #3a251f;
   }
 
   body {
@@ -40,5 +41,27 @@
 
   code, pre, .font-mono {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* Serif book headings — the memorable type treatment */
+  h1, h2, h3, .font-serif {
+    font-family: Georgia, "Noto Serif Bengali", "Noto Serif", "Times New Roman", serif;
+    letter-spacing: -0.01em;
+  }
+
+  /* Visible keyboard focus */
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  /* Reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
