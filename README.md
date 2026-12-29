@@ -24,7 +24,19 @@ Pack Bengali articles and books from `ebanglalibrary.com` into verified EPUB 3 a
 
 ## Quick Start
 
-### Install Python dependencies
+### One-click install
+
+```bash
+# 1. Install Python + frontend dependencies and build frontend assets
+./install.sh
+
+# 2. Start the app and open the UI in your default browser
+./run
+```
+
+`./run` starts the FastAPI backend on port `8000` (overridable via `PORT`, e.g. `PORT=8080 ./run`) serving the built React UI, then opens `http://localhost:8000` in your browser.
+
+### Manual install (alternative)
 
 Pick one of the two supported install paths:
 
@@ -39,17 +51,13 @@ uv sync
 pip install -r requirements.txt
 ```
 
-### Production UI (FastAPI + React/Tailwind)
+Then build frontend assets and start the server:
+
 ```bash
-cd story_book_epub
-
-# 1. Install Python dependencies (see the options above)
-uv sync        # or: pip install -r requirements.txt
-
-# 2. Build frontend assets (one-time, or after UI changes)
+# 1. Build frontend assets (one-time, or after UI changes)
 cd frontend && npm install && npm run build && cd ..
 
-# 3. Start the FastAPI server (serves both /api/* and the built React UI)
+# 2. Start the FastAPI server (serves both /api/* and the built React UI)
 uv run python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
 # (with pip: python3 -m uvicorn server:app --host 0.0.0.0 --port 8000)
 ```
