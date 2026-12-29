@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Start eBanglaLibrary -> EPUB and open the UI in your default browser.
+#
+# Ensures dependencies are installed (runs ./install.sh if needed), starts the
+# FastAPI backend on $PORT (default 8000) serving the built React UI, then
+# opens http://localhost:$PORT in your browser.
+#
+# Usage:
+#   ./run
+#   PORT=8080 ./run
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+PORT="${PORT:-8000}"
+UI_URL="http://localhost:${PORT}"
+
+# Ensure dependencies and built frontend exist.
+if [[ ! -d .venv ]] || [[ ! -f frontend/dist/index.html ]]; then
+  echo "📦 Dependencies or built frontend missing — running ./install.sh first..."
+  ./install.sh
+fi
+
+# Start the FastAPI backend in the background.
+echo "🚀 Starting FastAPI backend on ${UI_URL}..."
+uv run python3 -m uvicorn server:app --host 0.0.0.0 --port "${PORT}" > /tmp/story_book_epub_server.log 2>&1 &
+SERVER_PID=$!
+
+# Wait for the health endpoint to respond.
+echo "⏳ Waiting for the server to be ready..."
+for _ in $(seq 1 60); do
+  if curl -sf "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    echo "❌ Server process exited. See /tmp/story_book_epub_server.log"
+    exit 1
+  fi
+  sleep 1
+done
+
+if ! curl -sf "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+  echo "❌ Server did not become ready. See /tmp/story_book_epub_server.log"
+  exit 1
+fi
+
+echo "✅ Server is ready at ${UI_URL}"
+
+# Open the UI in the default browser.
+if command -v xdg-open >/dev/null 2>&1; then
+  xdg-open "${UI_URL}" >/dev/null 2>&1 &
+elif command -v open >/dev/null 2>&1; then
+  open "${UI_URL}" >/dev/null 2>&1 &
+else
+  echo "ℹ️  No browser opener found. Open ${UI_URL} manually."
+fi
+
+echo "📖 UI opened at ${UI_URL}"
+echo "   Server logs: /tmp/story_book_epub_server.log (PID ${SERVER_PID})"
