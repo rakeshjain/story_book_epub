@@ -1,4 +1,4 @@
-import { BookOpen, FolderOutput, Moon, PanelLeft, Sun, Trash2 } from "lucide-react";
+import { BookOpen, Moon, PanelLeft, Sun } from "lucide-react";
 
 interface HeaderProps {
   sidebarOpen: boolean;
@@ -28,7 +28,7 @@ export function Header({
           <button
             type="button"
             onClick={onToggleSidebar}
-            aria-label={sidebarOpen ? "Collapse settings sidebar" : "Expand settings sidebar"}
+            aria-label={sidebarOpen ? "Collapse settings drawer" : "Expand settings drawer"}
             aria-expanded={sidebarOpen}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
           >
@@ -40,11 +40,11 @@ export function Header({
               <BookOpen className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)] sm:text-base">
+              <h1 className="truncate font-serif text-sm font-semibold tracking-tight text-[var(--text-primary)] sm:text-base">
                 eBanglaLibrary → EPUB
               </h1>
               <p className="hidden truncate text-xs text-[var(--text-muted)] sm:block">
-                Pack &amp; verify Bengali literature archives for offline reading
+                Pack Bengali literature into verified EPUB archives for offline reading
               </p>
             </div>
           </div>
@@ -56,8 +56,7 @@ export function Header({
               title={outputDir}
               className="hidden items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-secondary)] md:flex max-w-64"
             >
-              <FolderOutput className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-              <span className="truncate font-mono">{outputDir.split("/").slice(-2).join("/")}</span>
+              <span className="font-mono truncate">{outputDir.split("/").slice(-2).join("/")}</span>
             </div>
           )}
 
@@ -68,8 +67,9 @@ export function Header({
             title="Clear cached HTML pages"
             className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Clear Cache ({cacheEntries})</span>
+            <span className="sr-only">Clear cache</span>
+            <span className="text-[10px] uppercase tracking-wider font-medium">Cache</span>
+            <span className="font-mono text-[10px]">{cacheEntries}</span>
           </button>
 
           <button

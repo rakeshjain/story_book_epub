@@ -216,27 +216,29 @@ export function SourcePanel({
   const inputCls =
     "w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none";
 
+  const modeTitle = settings.mode === "manual"
+    ? "Manual URLs"
+    : settings.mode === "crawl"
+      ? "Crawl from URL"
+      : "Batch from Index";
+
+  const modeSubtext = settings.mode === "manual"
+    ? "Paste article links (one per line) to bundle into a single EPUB."
+    : settings.mode === "crawl"
+      ? "Discover chapter links from a TOC page, preview them, then pack into an EPUB."
+      : "Discover books from an index and generate one verified EPUB per book.";
+
   return (
     <section
       aria-labelledby="source-heading"
-      className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
+      className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
-      <div className="mb-4 flex items-center justify-between gap-2 border-b border-[var(--border-default)] pb-3">
+      <div className="mb-4 border-b border-[var(--border-default)] pb-3">
         <div>
-          <h2 id="source-heading" className="text-sm font-semibold text-[var(--text-primary)]">
-            {settings.mode === "manual"
-              ? "1. Manual Article URLs"
-              : settings.mode === "crawl"
-                ? "1. Crawl Table of Contents"
-                : "1. Batch from Books / Authors Index"}
+          <h2 id="source-heading" className="font-serif text-sm font-semibold text-[var(--text-primary)]">
+            {modeTitle}
           </h2>
-          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            {settings.mode === "manual"
-              ? "Paste article links (one per line) to bundle into a single EPUB."
-              : settings.mode === "crawl"
-                ? "Discover chapter links from a TOC/book page, preview them, then pack."
-                : "Discover books from an index and generate one verified EPUB per book."}
-          </p>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{modeSubtext}</p>
         </div>
       </div>
 
@@ -522,7 +524,7 @@ export function SourcePanel({
         {formError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+            className="flex items-start gap-2 rounded-md border border-[var(--border-default)] bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{formError}</span>
@@ -550,8 +552,8 @@ export function SourcePanel({
               {discovering
                 ? "Discovering…"
                 : settings.mode === "crawl"
-                  ? "Preview Links"
-                  : "Preview Books"}
+                  ? "Preview links"
+                  : "Preview books"}
             </button>
           )}
 
@@ -562,9 +564,9 @@ export function SourcePanel({
           >
             <Play className="h-3.5 w-3.5" />
             {isJobRunning
-              ? "Job Running…"
+              ? "Job running…"
               : settings.mode === "batch"
-                ? "Batch Generate EPUBs"
+                ? "Generate EPUBs"
                 : "Pack EPUB"}
           </button>
         </div>

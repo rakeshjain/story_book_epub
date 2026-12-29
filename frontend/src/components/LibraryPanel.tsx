@@ -45,12 +45,12 @@ export function LibraryPanel({
   return (
     <section
       aria-labelledby="library-heading"
-      className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
+      className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3">
         <div>
-          <h2 id="library-heading" className="text-sm font-semibold text-[var(--text-primary)]">
-            3. Output Library &amp; Verification Inspector
+          <h2 id="library-heading" className="font-serif text-sm font-semibold text-[var(--text-primary)]">
+            Output library
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
             Browse generated EPUBs in <code className="font-mono">output/</code>, inspect validation findings, or download archives.
@@ -82,7 +82,7 @@ export function LibraryPanel({
                 role="tab"
                 aria-selected={filter === tab}
                 onClick={() => setFilter(tab)}
-                className={`rounded px-2.5 py-1 font-medium capitalize transition-colors ${
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
                   filter === tab
                     ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -100,7 +100,7 @@ export function LibraryPanel({
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Verify All
+            Verify all
           </button>
         </div>
       </div>
@@ -125,8 +125,8 @@ export function LibraryPanel({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[var(--border-default)] text-[var(--text-muted)]">
-                <th className="py-2 pr-3 font-medium">Book / File</th>
-                <th className="hidden py-2 px-3 font-medium sm:table-cell">Author Folder</th>
+                <th className="py-2 pr-3 font-medium">Book / file</th>
+                <th className="hidden py-2 px-3 font-medium sm:table-cell">Author folder</th>
                 <th className="hidden py-2 px-3 font-medium md:table-cell">Size</th>
                 <th className="hidden py-2 px-3 font-medium lg:table-cell">Modified</th>
                 <th className="py-2 px-3 font-medium">Verification</th>
@@ -164,7 +164,7 @@ export function LibraryPanel({
                       ) : (
                         <XCircle className="h-3 w-3" />
                       )}
-                      {item.verification.valid ? "VALID" : "INVALID"}
+                      {item.verification.valid ? "Valid" : "Invalid"}
                       {item.verification.warning_count > 0 && (
                         <span className="ml-0.5 text-[10px] opacity-80">
                           ({item.verification.warning_count}w)

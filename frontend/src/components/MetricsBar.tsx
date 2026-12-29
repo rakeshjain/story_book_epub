@@ -32,7 +32,7 @@ export function MetricsBar({ metrics, activeJob }: MetricsBarProps) {
       icon: BookMarked,
     },
     {
-      label: "Verified Valid",
+      label: "Verified valid",
       value: metrics ? `${validCount} / ${totalCount}` : "—",
       subtext:
         invalidCount > 0
@@ -44,13 +44,13 @@ export function MetricsBar({ metrics, activeJob }: MetricsBarProps) {
       tone: invalidCount > 0 ? "warning" : "normal",
     },
     {
-      label: "Active Job",
+      label: "Active job",
       value: jobLabel,
       subtext: jobSubtext,
       icon: Activity,
     },
     {
-      label: "HTML Cache",
+      label: "HTML cache",
       value: metrics ? `${metrics.cache.entries} pages` : "—",
       subtext: metrics
         ? `${metrics.cache.hits} hits · ${metrics.cache.misses} misses`
@@ -66,26 +66,28 @@ export function MetricsBar({ metrics, activeJob }: MetricsBarProps) {
         return (
           <div
             key={card.label}
-            className="flex items-start justify-between rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3"
+            className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-4"
           >
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[var(--text-muted)]">{card.label}</p>
-              <p className="mt-1 truncate text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-                {card.value}
-              </p>
-              <p
-                className={`mt-0.5 truncate text-xs ${
-                  card.tone === "warning"
-                    ? "text-amber-700 dark:text-amber-400"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                {card.subtext}
-              </p>
+            <div className="flex items-start justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[var(--text-muted)]">{card.label}</p>
+                <p className="mt-1 truncate text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+                  {card.value}
+                </p>
+                <p
+                  className={`mt-0.5 truncate text-xs ${
+                    card.tone === "warning"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {card.subtext}
+                </p>
+              </div>
+              <span className="ml-3 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                <Icon className="h-4 w-4" />
+              </span>
             </div>
-            <span className="ml-3 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-              <Icon className="h-4 w-4" />
-            </span>
           </div>
         );
       })}
