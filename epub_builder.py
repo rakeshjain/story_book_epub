@@ -58,12 +58,11 @@ body {
     margin: 0;
     padding: 0;
     font-family:
-        'Noto Serif Bengali',
         'Noto Sans Bengali',
-        'Kalpurush',
-        'SolaimanLipi',
-        'Bangla MN',
-        serif;
+        'Hind Siliguri',
+        'Lohit Bengali',
+        'Mukti Narrow',
+        sans-serif;
     font-size: 100%;
     line-height: 1.8;
     text-align: justify;
@@ -676,8 +675,17 @@ def make_epub(
     book.add_metadata("DC", "subject", "Bengali literature")
     now_str = datetime.now().strftime("%Y-%m-%d")
     book.add_metadata("DC", "date", now_str)
-    book.add_metadata("DC", "rights", "Copyright © eBanglaLibrary. For personal use only.")
+    book.add_metadata("DC", "rights", "Use only for copyright-free content. Respect the site's terms and applicable laws.")
     book.add_metadata("DC", "publisher", "eBanglaLibrary")
+
+    # === EPUB 3 Rendition Metadata (controls reading-app behavior) ===
+    book.add_metadata(None, "meta", "", others={"property": "rendition:layout", "content": "reflowable"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:spread", "content": "none"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:orientation", "content": "portrait"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:viewport", "content": "width=1000, height=1200"})
+
+    # === Page progression: Bengali is left-to-right ===
+    book.set_direction("ltr")
 
     # === Add Custom Stylesheet ===
     stylesheet = epub.EpubItem(

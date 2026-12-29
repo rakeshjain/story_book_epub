@@ -18,10 +18,25 @@ import epub_verifier
 
 def _build_valid_epub_bytes(with_image: bool = False) -> bytes:
     book = epub.EpubBook()
-    book.set_identifier("test-id-001")
+    book.set_identifier("urn:uuid:test-id-001")
     book.set_title("Test Bengali Book")
     book.set_language("bn")
     book.add_author("Test Author")
+    book.set_direction("ltr")
+    book.add_metadata("DC", "date", "2026-01-01")
+    book.add_metadata("DC", "publisher", "Test Press")
+    book.add_metadata(None, "meta", "", others={"property": "rendition:layout", "content": "reflowable"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:spread", "content": "none"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:orientation", "content": "portrait"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:viewport", "content": "width=1000, height=1200"})
+
+    stylesheet = epub.EpubItem(
+        uid="style",
+        file_name="style.css",
+        media_type="text/css",
+        content=b"body { font-family: serif; }",
+    )
+    book.add_item(stylesheet)
 
     if with_image:
         png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -37,7 +52,11 @@ def _build_valid_epub_bytes(with_image: bool = False) -> bytes:
         body_extra = "<p>First chapter body.</p>"
 
     ch1 = epub.EpubHtml(title="Chapter 1", file_name="chap_001.xhtml", lang="bn")
-    ch1.set_content(f"<h1>Chapter 1</h1>{body_extra}")
+    ch1.set_content(
+        f'<article epub:type="bodymatter chapter" role="document">'
+        f'<h1>Chapter 1</h1>{body_extra}</article>'
+    )
+    ch1.add_item(stylesheet)
     book.add_item(ch1)
     book.toc = (ch1,)
     book.spine = ["nav", ch1]
