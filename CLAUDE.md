@@ -2,6 +2,16 @@
 
 Pack Bengali articles and books from `ebanglalibrary.com` into verified EPUB 3 archives for offline reading.
 
+## Key files
+
+- `epub_builder.py` — EPUB 3 packaging, stylesheet, metadata, ARIA chapters
+- `epub_verifier.py` — EPUB verification library and CLI (must stay consistent with `epub_builder.py`)
+- `tests/test_scraper_and_builder.py` — builder tests
+- `tests/test_epub_verifier.py` — verifier tests
+- `docs/agents/` — agent skills configuration (issue tracker, triage labels, domain docs)
+- `docs/adr/` — architecture decision records
+- `GLOSSARY.md` — canonical domain terms
+
 ## Agent skills
 
 ### Issue tracker
