@@ -4,3 +4,10 @@ repos:
     hooks:
       - id: ruff
         args: [--fix]
+  - repo: local
+    hooks:
+      - id: validate-pyproject
+        name: Validate pyproject.toml parses under uv
+        entry: uv run python3 -c "import tomllib; tomllib.load(open('pyproject.toml', 'rb'))"
+        language: system
+        files: ^pyproject\.toml$
