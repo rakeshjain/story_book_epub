@@ -690,6 +690,52 @@ def verify_epub_bytes(data: bytes, source: str = "<bytes>") -> VerificationResul
                 )
             )
 
+        dates = [
+            (el.text or "").strip()
+            for el in opf_root.iter()
+            if el.tag == f"{{{DC_NS}}}date"
+        ]
+        if not any(dates):
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="MISSING_DATE",
+                    message="OPF metadata is missing a non-empty <dc:date>.",
+                    location=opf_path,
+                )
+            )
+
+        publishers = [
+            (el.text or "").strip()
+            for el in opf_root.iter()
+            if el.tag == f"{{{DC_NS}}}publisher"
+        ]
+        if not any(publishers):
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="MISSING_PUBLISHER",
+                    message="OPF metadata is missing a non-empty <dc:publisher>.",
+                    location=opf_path,
+                )
+            )
+
+        rendition_props = [
+            el.attrib.get("property", "")
+            for el in opf_root.iter()
+            if _local_name(el.tag) == "meta"
+            and el.attrib.get("property", "").startswith("rendition:")
+        ]
+        if not rendition_props:
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="MISSING_RENDITION_METADATA",
+                    message="OPF metadata is missing EPUB 3 rendition:* metadata (layout/spread/orientation/viewport).",
+                    location=opf_path,
+                )
+            )
+
         # Manifest checks
         manifest_el = next(
             (el for el in opf_root if _local_name(el.tag) == "manifest"), None
@@ -910,6 +956,74 @@ def verify_epub_bytes(data: bytes, source: str = "<bytes>") -> VerificationResul
                                 location=target_path,
                             )
                         )
+
+        # Spine page-progression-direction (Bengali is left-to-right)
+        spine_direction = spine_el.attrib.get("page-progression-direction", "").strip() if spine_el is not None else ""
+        if spine_direction and spine_direction not in ("ltr", "rtl", "auto", "default"):
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="INVALID_PAGE_PROGRESSION_DIRECTION",
+                    message=f"<spine page-progression-direction='{spine_direction}'> must be 'ltr', 'rtl', 'auto', or 'default'.",
+                    location=opf_path,
+                )
+            )
+
+        # Stylesheet presence: a text/css manifest item should exist
+        has_css = any(
+            media_type == "text/css"
+            for resolved, media_type, _props in manifest_by_id.values()
+        )
+        if not has_css:
+            issues.append(
+                VerificationIssue(
+                    severity="error",
+                    code="MISSING_STYLESHEET",
+                    message="EPUB package is missing a text/css stylesheet in the manifest.",
+                    location=opf_path,
+                )
+            )
+
+        # ARIA role checks on chapter content documents only.
+        # Chapter documents carry <article epub:type="bodymatter chapter">;
+        # cover/title/nav pages are exempt.
+        chapter_items = []
+        for resolved, media_type, _props in manifest_by_id.values():
+            if media_type not in XHTML_MEDIA_TYPES:
+                continue
+            if resolved not in seen_zip_names:
+                continue
+            root = _parse_xml(zf.read(resolved), resolved, issues, code="INVALID_XHTML_ARIA_SCOPE")
+            if root is None:
+                continue
+            # Only treat XHTML documents that contain an <article epub:type=...chapter>
+            # as chapter documents. Cover/title/nav pages are exempt.
+            for article in root.iter():
+                if _local_name(article.tag) != "article":
+                    continue
+                epub_type = article.attrib.get(f"{{{EPUB_NS}}}type", "")
+                if "chapter" in epub_type.split():
+                    chapter_items.append(resolved)
+                    break
+
+        for xhtml_path in chapter_items:
+            root = _parse_xml(zf.read(xhtml_path), xhtml_path, issues, code="INVALID_XHTML_ARIA")
+            if root is None:
+                continue
+            has_doc_role = any(
+                "document" in (el.attrib.get("role", "")).split()
+                or "doc-chapter" in (el.attrib.get("role", "")).split()
+                for el in root.iter()
+            )
+            if not has_doc_role:
+                issues.append(
+                    VerificationIssue(
+                        severity="error",
+                        code="MISSING_ARIA_ROLE",
+                        message=f"Chapter document '{xhtml_path}' has no element with role='document' or role='doc-chapter'.",
+                        location=xhtml_path,
+                    )
+                )
 
         # Guide checks (EPUB 2 / compatibility)
         guide_el = next(

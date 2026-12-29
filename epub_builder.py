@@ -58,12 +58,11 @@ body {
     margin: 0;
     padding: 0;
     font-family:
-        'Noto Serif Bengali',
         'Noto Sans Bengali',
-        'Kalpurush',
-        'SolaimanLipi',
-        'Bangla MN',
-        serif;
+        'Hind Siliguri',
+        'Lohit Bengali',
+        'Mukti Narrow',
+        sans-serif;
     font-size: 100%;
     line-height: 1.8;
     text-align: justify;
@@ -512,12 +511,12 @@ def _wrap_chapter_content(
     # Return body-only content (ebooklib adds <html>/<head>/<body> wrapper)
     return f"""<article xmlns:epub="http://www.idpf.org/2007/ops"
             epub:type="bodymatter chapter"
-            role="document"
+            role="document doc-chapter"
             aria-label="{escaped_title}">
     <header>
-        <h1>{escaped_title}</h1>
+        <h1 class="chapter-title">{escaped_title}</h1>
     </header>
-    <div epub:type="zhenwen">
+    <div epub:type="zhenwen" class="chapter-body">
         {body_html}
     </div>
 </article>"""
@@ -676,8 +675,17 @@ def make_epub(
     book.add_metadata("DC", "subject", "Bengali literature")
     now_str = datetime.now().strftime("%Y-%m-%d")
     book.add_metadata("DC", "date", now_str)
-    book.add_metadata("DC", "rights", "Copyright © eBanglaLibrary. For personal use only.")
+    book.add_metadata("DC", "rights", "Use only for copyright-free content. Respect the site's terms and applicable laws.")
     book.add_metadata("DC", "publisher", "eBanglaLibrary")
+
+    # === EPUB 3 Rendition Metadata (controls reading-app behavior) ===
+    book.add_metadata(None, "meta", "", others={"property": "rendition:layout", "content": "reflowable"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:spread", "content": "none"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:orientation", "content": "portrait"})
+    book.add_metadata(None, "meta", "", others={"property": "rendition:viewport", "content": "width=1000, height=1200"})
+
+    # === Page progression: Bengali is left-to-right ===
+    book.set_direction("ltr")
 
     # === Add Custom Stylesheet ===
     stylesheet = epub.EpubItem(
@@ -764,6 +772,19 @@ def make_epub(
     # Add guide entry for title page
     book.guide.append(
         {"type": "title-page", "href": "title.xhtml", "title": "Title Page"}
+    )
+
+    # Add guide entries for EPUB 3 landmark navigation
+    first_chapter_href = f"chap_{1:03d}.xhtml"
+    book.guide.append(
+        {"type": "bodymatter", "href": first_chapter_href, "title": "Body Matter"}
+    )
+    book.guide.append(
+        {
+            "type": "page-list",
+            "href": first_chapter_href,
+            "title": "Page List",
+        }
     )
 
     # === Set Table of Contents ===

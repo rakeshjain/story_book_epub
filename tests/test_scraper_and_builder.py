@@ -423,6 +423,50 @@ class EpubBuilderTests(unittest.TestCase):
             self.assertNotIn("2 Comments", chap2)
             self.assertNotIn("Collapse Comments", chap2)
 
+    def test_make_epub_has_landmark_nav_and_aria_roles(self) -> None:
+        """Phase 2: nav has cover/body/page-list landmarks; chapters carry ARIA doc roles."""
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+        items = [
+            ("Chapter 1", "https://example.com/1", "<p>বাংলা গল্প</p>"),
+            ("Chapter 2", "https://example.com/2", "<p>দ্বিতীয় অধ্যায়</p>"),
+        ]
+        data, _ = epub_builder.make_epub(
+            book_title="নীরেন ভাদুড়ি & সমগ্র",
+            items=items,
+            author="সৌভিক চক্রবর্তী",
+            cover_image=("https://cdn.ebanglalibrary.com/cover.png?v=1", png_bytes),
+        )
+        res = epub_verifier.verify_epub_bytes(data, source="landmarks.epub")
+        self.assertTrue(res.valid, msg=res.issues)
+        self.assertEqual(res.errors, [])
+        self.assertEqual(res.warnings, [])
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            nav = zf.read("EPUB/nav.xhtml").decode("utf-8")
+            self.assertIn("epub:type=\"landmarks\"", nav)
+            self.assertIn("epub:type=\"cover\"", nav)
+            self.assertIn("epub:type=\"bodymatter\"", nav)
+            self.assertIn("epub:type=\"page-list\"", nav)
+            chap = zf.read("EPUB/chap_001.xhtml").decode("utf-8")
+            self.assertIn('role="document doc-chapter"', chap)
+            self.assertIn("doc-chapter", chap)
+
+    def test_make_epub_has_chapter_semantic_classes(self) -> None:
+        """Phase 3: chapters use semantic classes chapter-title and chapter-body."""
+        items = [
+            ("Chapter 1", "https://example.com/1", "<p>বাংলা গল্প</p>"),
+        ]
+        data, _ = epub_builder.make_epub(
+            book_title="বই", items=items, author="লেখক"
+        )
+        res = epub_verifier.verify_epub_bytes(data, source="classes.epub")
+        self.assertTrue(res.valid, msg=res.issues)
+        self.assertEqual(res.errors, [])
+        self.assertEqual(res.warnings, [])
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            chap = zf.read("EPUB/chap_001.xhtml").decode("utf-8")
+            self.assertIn('<h1 class="chapter-title">', chap)
+            self.assertIn('class="chapter-body"', chap)
+
 
 if __name__ == "__main__":
     unittest.main()
