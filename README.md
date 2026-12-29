@@ -24,18 +24,34 @@ Pack Bengali articles and books from `ebanglalibrary.com` into verified EPUB 3 a
 
 ## Quick Start
 
+### Install Python dependencies
+
+Pick one of the two supported install paths:
+
+**Option A — uv (project standard)**
+```bash
+# Sync dependencies into the uv-managed environment
+uv sync
+```
+
+**Option B — pip / system Python**
+```bash
+pip install -r requirements.txt
+```
+
 ### Production UI (FastAPI + React/Tailwind)
 ```bash
 cd story_book_epub
 
-# 1. Install Python dependencies
-pip install -r requirements.txt
+# 1. Install Python dependencies (see the options above)
+uv sync        # or: pip install -r requirements.txt
 
 # 2. Build frontend assets (one-time, or after UI changes)
 cd frontend && npm install && npm run build && cd ..
 
 # 3. Start the FastAPI server (serves both /api/* and the built React UI)
-python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
+uv run python3 -m uvicorn server:app --host 0.0.0.0 --port 8000
+# (with pip: python3 -m uvicorn server:app --host 0.0.0.0 --port 8000)
 ```
 Open `http://localhost:8000`.
 
@@ -43,7 +59,8 @@ Open `http://localhost:8000`.
 Run the FastAPI backend on port `8000` and the Vite dev server in `frontend/`:
 ```bash
 # Terminal 1
-python3 -m uvicorn server:app --reload --port 8000
+uv run python3 -m uvicorn server:app --reload --port 8000
+# (with pip: python3 -m uvicorn server:app --reload --port 8000)
 
 # Terminal 2
 npm --prefix frontend run dev
@@ -52,7 +69,8 @@ Open `http://localhost:5173` (`/api/*` requests proxy automatically to `http://1
 
 ### Legacy Streamlit UI
 ```bash
-python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+uv run python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501
+# (with pip: python3 -m streamlit run app.py --server.address=0.0.0.0 --server.port=8501)
 ```
 
 ## Using the App
