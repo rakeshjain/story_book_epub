@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -800,9 +801,88 @@ def extract_lesson_pairs_from_book_page(start_url: str, html: str) -> List[Tuple
     return pairs
 
 
-def extract_lessons_from_book_page(start_url: str, html: str) -> List[str]:
-    """Extract ordered, deduplicated chapter URLs from a book page."""
-    return [url for _, url in extract_lesson_pairs_from_book_page(start_url, html)]
+def extract_lessons_from_book_page(
+    start_url: str, html: str, max_chapters: int = 50
+) -> List[str]:
+    """Extract ordered, deduplicated chapter URLs from a book page.
+
+    The LearnDash TOC renders only ``num`` (default 50) chapters per load.
+    For books whose pager reports more chapters than that (``total_items``
+    > ``max_chapters``), follow the per-lesson "Next Lesson" chain starting
+    from the last TOC chapter so all chapters are collected.
+
+    Small books (<= max_chapters chapters) are unaffected: a single fast
+    fetch, no extra requests, no aggressive crawling.
+    """
+    pairs = extract_lesson_pairs_from_book_page(start_url, html)
+    urls = [url for _, url in pairs]
+
+    pager = _read_pager_metadata(html)
+    total_items = int(pager.get("total_items", 0) or 0)
+
+    if total_items > max_chapters and urls:
+        seed = urls[-1]
+        urls = _follow_next_lesson_chain(start_url, seed, urls, total_items)
+
+    return urls
+
+
+def _read_pager_metadata(html: str) -> dict:
+    """Read LearnDash pager metadata (total_items, total_pages, num) from a book page."""
+    soup = BeautifulSoup(html, "lxml")
+    pager = soup.select_one(".ld-pagination[data-pager-results]")
+    if pager and pager.get("data-pager-results"):
+        try:
+            raw = pager["data-pager-results"].replace("&quot;", '"')
+            return json.loads(raw)
+        except Exception:
+            pass
+    return {}
+
+
+def find_next_lesson_url(start_url: str, html: str) -> Optional[str]:
+    """Find the "Next Lesson" link on a lesson page, if any."""
+    soup = BeautifulSoup(html, "lxml")
+    for a in soup.find_all("a", href=True):
+        text = (a.get_text(" ", strip=True) or "").strip().lower()
+        href = a["href"]
+        if "/lessons/" not in href and "/topics/" not in href:
+            continue
+        if text in ("next lesson", "next") or "পরবর্তী" in text or "পাঠ" in text:
+            abs_link = _clean_link(start_url, href)
+            if abs_link and _same_domain(start_url, abs_link):
+                return abs_link
+    return None
+
+
+def _follow_next_lesson_chain(
+    start_url: str,
+    seed_url: str,
+    known_urls: List[str],
+    total_items: int,
+    max_steps: int = 500,
+) -> List[str]:
+    """Walk the "Next Lesson" chain from seed_url, appending new chapter URLs.
+
+    Bounded by ``total_items`` and ``max_steps`` so it cannot run away.
+    """
+    chain_urls = list(known_urls)
+    seen: Set[str] = set(chain_urls)
+    current = seed_url
+    steps = 0
+    while steps < max_steps and len(chain_urls) < total_items:
+        try:
+            html = fetch_html(current)
+        except Exception:
+            break
+        next_url = find_next_lesson_url(current, html)
+        if not next_url or next_url in seen:
+            break
+        chain_urls.append(next_url)
+        seen.add(next_url)
+        current = next_url
+        steps += 1
+    return chain_urls
 
 
 def parse_title_author_from_html(

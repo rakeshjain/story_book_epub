@@ -88,6 +88,122 @@ class ScraperTests(unittest.TestCase):
             ],
         )
 
+    def test_read_pager_metadata_parses_total_items(self) -> None:
+        pager_html = (
+            '<div class="ld-pagination ld-pagination-page-course_content_shortcode" '
+            'data-pager-results="{&quot;paged&quot;:1,&quot;total_items&quot;:102,'
+            '&quot;total_pages&quot;:3,&quot;num&quot;:50}">'
+            "<div></div></div>"
+        )
+        meta = scraper._read_pager_metadata(pager_html)
+        self.assertEqual(meta.get("total_items"), 102)
+        self.assertEqual(meta.get("total_pages"), 3)
+        self.assertEqual(meta.get("num"), 50)
+
+    def test_read_pager_metadata_empty_when_missing(self) -> None:
+        self.assertEqual(scraper._read_pager_metadata("<html><body>no pager</body></html>"), {})
+
+    def test_find_next_lesson_url_extracts_next_lesson(self) -> None:
+        lesson_html = (
+            '<html><body>'
+            '<a class="button button-secondary button-small" href="/lessons/chapter-51/">Next Lesson</a>'
+            "</body></html>"
+        )
+        url = scraper.find_next_lesson_url(
+            "https://www.ebanglalibrary.com/lessons/chapter-50/", lesson_html
+        )
+        self.assertEqual(
+            url, "https://www.ebanglalibrary.com/lessons/chapter-51/"
+        )
+
+    def test_find_next_lesson_url_returns_none_without_next(self) -> None:
+        lesson_html = "<html><body><p>some content</p></body></html>"
+        self.assertIsNone(
+            scraper.find_next_lesson_url(
+                "https://www.ebanglalibrary.com/lessons/chapter-50/", lesson_html
+            )
+        )
+
+    def test_extract_lessons_from_book_page_large_book_follows_chain(self) -> None:
+        # Book TOC reports 102 total items; first page lists 50 chapters.
+        toc_html = (
+            '<html><body>'
+            '<div class="ld-pagination ld-pagination-page-course_content_shortcode" '
+            'data-pager-results="{&quot;total_items&quot;:102,&quot;total_pages&quot;:3,'
+            '&quot;num&quot;:50}">'
+            '<a href="/lessons/chapter-1/">Chapter 1</a>'
+            '<a href="/lessons/chapter-50/">Chapter 50</a>'
+            "</div>"
+            "</body></html>"
+        )
+        chain_html = (
+            '<html><body>'
+            '<a class="button button-secondary button-small" href="/lessons/chapter-51/">Next Lesson</a>'
+            "</body></html>"
+        )
+        pages = {
+            "https://www.ebanglalibrary.com/books/big-book/": toc_html,
+            "https://www.ebanglalibrary.com/lessons/chapter-50/": chain_html,
+            "https://www.ebanglalibrary.com/lessons/chapter-51/": "<html><body>end</body></html>",
+        }
+        with patch("scraper.fetch_html", side_effect=lambda u: pages[u]):
+            urls = scraper.extract_lessons_from_book_page(
+                "https://www.ebanglalibrary.com/books/big-book/", toc_html
+            )
+        self.assertEqual(
+            urls[:2],
+            [
+                "https://www.ebanglalibrary.com/lessons/chapter-1/",
+                "https://www.ebanglalibrary.com/lessons/chapter-50/",
+            ],
+        )
+        self.assertIn("https://www.ebanglalibrary.com/lessons/chapter-51/", urls)
+
+    def test_extract_lessons_from_book_page_small_book_no_chain(self) -> None:
+        toc_html = (
+            '<html><body>'
+            '<div class="ld-pagination ld-pagination-page-course_content_shortcode" '
+            'data-pager-results="{&quot;total_items&quot;:2,&quot;total_pages&quot;:1,'
+            '&quot;num&quot;:50}">'
+            '<a href="/lessons/chapter-1/">Chapter 1</a>'
+            '<a href="/lessons/chapter-20/">Chapter 20</a>'
+            "</div>"
+            "</body></html>"
+        )
+        pages = {
+            "https://www.ebanglalibrary.com/books/small-book/": toc_html,
+        }
+        with patch("scraper.fetch_html", side_effect=lambda u: pages[u]):
+            urls = scraper.extract_lessons_from_book_page(
+                "https://www.ebanglalibrary.com/books/small-book/", toc_html
+            )
+        self.assertEqual(len(urls), 2)
+        self.assertEqual(
+            urls,
+            [
+                "https://www.ebanglalibrary.com/lessons/chapter-1/",
+                "https://www.ebanglalibrary.com/lessons/chapter-20/",
+            ],
+        )
+
+    def test_extract_lessons_from_book_page_no_pager_uses_toc_only(self) -> None:
+        toc_html = (
+            "<html><body>"
+            '<a href="/lessons/chapter-1/">Chapter 1</a>'
+            '<a href="/lessons/chapter-2/">Chapter 2</a>'
+            "</body></html>"
+        )
+        urls = scraper.extract_lessons_from_book_page(
+            "https://www.ebanglalibrary.com/books/no-pager/", toc_html
+        )
+        self.assertEqual(
+            urls,
+            [
+                "https://www.ebanglalibrary.com/lessons/chapter-1/",
+                "https://www.ebanglalibrary.com/lessons/chapter-2/",
+            ],
+        )
+
     def test_cover_extraction_allows_wp_uploads_and_lazy_entry_images(self) -> None:
         self.assertFalse(
             scraper._should_skip_image_url(
